@@ -17,7 +17,9 @@ class Settings(BaseSettings):
     llm_base_url: str = "https://api.groq.com/openai/v1"
     llm_api_key: SecretStr = SecretStr("")
     llm_model: str = ""
-    llm_rpm: int = 20
+    # Defaults sit just under Groq's free tier for openai/gpt-oss-120b (30 RPM, 8k TPM).
+    llm_rpm: int = 25
+    llm_tpm: int = 7000
     llm_timeout_s: float = 15.0
     # Only for reasoning models (e.g. gpt-oss): "low" keeps extraction fast and cheap.
     llm_reasoning_effort: str = ""

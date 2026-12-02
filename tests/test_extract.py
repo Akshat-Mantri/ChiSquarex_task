@@ -28,7 +28,7 @@ def fake_llm(monkeypatch, *replies):
         item = queue.pop(0)
         if isinstance(item, Exception):
             raise item
-        return item
+        return ex.LLMReply(item, "test-model", 900, 1, 0.0)
 
     monkeypatch.setattr(ex, "call_llm", _call)
     return calls
@@ -155,3 +155,78 @@ def test_lead_delimiter_cannot_be_closed_by_input():
 ])
 def test_normalize_domain(raw, expected):
     assert normalize_domain(raw) == expected
+
+
+# --- HTTP layer: retries, Retry-After, non-retryable errors ---------------------
+
+@pytest.fixture
+def http(monkeypatch):
+    """Route call_model's httpx client through a scripted MockTransport; skip real sleeps."""
+    import httpx
+
+    from app import ratelimit
+
+    script, seen = [], []
+    real_client = httpx.AsyncClient
+
+    def handler(request):
+        seen.append(json.loads(request.content))
+        item = script.pop(0)
+        if isinstance(item, Exception):
+            raise item
+        return item
+
+    async def no_sleep(_):
+        return None
+
+    monkeypatch.setattr(ex.httpx, "AsyncClient", lambda **kw: real_client(transport=httpx.MockTransport(handler), **kw))
+    monkeypatch.setattr(ex.asyncio, "sleep", no_sleep)
+    monkeypatch.setattr(ratelimit, "_limiters", {})
+    return script, seen
+
+
+def ok_response(content):
+    import httpx
+    return httpx.Response(200, json={"choices": [{"message": {"content": content}}], "usage": {"total_tokens": 812}})
+
+
+async def test_retries_5xx_then_succeeds(http):
+    import httpx
+    script, seen = http
+    script += [httpx.Response(503), httpx.ReadTimeout("slow"), ok_response(json.dumps(GOOD))]
+    reply = await ex.call_model([{"role": "user", "content": "x"}], "m")
+    assert reply.http_attempts == 3 and reply.total_tokens == 812 and len(seen) == 3
+
+
+async def test_gives_up_after_three_attempts(http):
+    import httpx
+    script, _ = http
+    script += [httpx.Response(500)] * 3
+    with pytest.raises(ex.LLMError, match="after 3 attempt"):
+        await ex.call_model([{"role": "user", "content": "x"}], "m")
+
+
+async def test_long_retry_after_fails_fast(http):
+    import httpx
+    script, seen = http
+    script += [httpx.Response(429, headers={"retry-after": "600"}, text="tokens per day exhausted")]
+    with pytest.raises(ex.LLMError, match="not waiting"):
+        await ex.call_model([{"role": "user", "content": "x"}], "m")
+    assert len(seen) == 1
+
+
+async def test_auth_error_not_retried(http):
+    import httpx
+    script, seen = http
+    script += [httpx.Response(401, text="invalid api key")]
+    with pytest.raises(ex.LLMError, match="401"):
+        await ex.call_model([{"role": "user", "content": "x"}], "m")
+    assert len(seen) == 1
+
+
+async def test_reasoning_effort_and_json_mode_sent(http):
+    script, seen = http
+    script += [ok_response(json.dumps(GOOD))]
+    await ex.call_model([{"role": "user", "content": "x"}], "m", reasoning_effort="low")
+    assert seen[0]["reasoning_effort"] == "low"
+    assert seen[0]["response_format"] == {"type": "json_object"} and seen[0]["temperature"] == 0
