@@ -13,8 +13,8 @@ from fastapi.staticfiles import StaticFiles
 from app.api import ApiError, router
 from app.batch import requeue_unfinished, worker
 from app.config import get_settings
-from app.db import init_db
-from app.webhook import resume_pending_deliveries
+from app.db import engine, init_db
+from app.webhook import drain_deliveries, resume_pending_deliveries
 
 STATIC_DIR = Path(__file__).resolve().parent.parent / "static"
 
@@ -34,6 +34,8 @@ async def lifespan(_: FastAPI) -> AsyncIterator[None]:
         log.info("resuming %d webhook deliveries interrupted by restart", resumed)
     yield
     await worker.stop()
+    await drain_deliveries()
+    await engine.dispose()
 
 
 app = FastAPI(title="Lead Intake & Triage Pipeline", lifespan=lifespan)
