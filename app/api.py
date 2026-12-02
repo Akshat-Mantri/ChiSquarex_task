@@ -12,6 +12,7 @@ from app.batch import MAX_FILE_BYTES, CsvError, batch_status, create_batch, pars
 from app.models import MAX_TEXT_CHARS, SOURCES, LeadStatus, source_warning
 from app.db import Lead, SessionLocal
 from app.pipeline import process_lead
+from app.review import InvalidState, LeadEdit, decide, edit_lead
 from app.webhook import deliver, get_webhook_url, mask_url, send_test, set_webhook_url, validate_webhook_url
 
 MAX_BODY_BYTES = 64 * 1024
@@ -135,6 +136,37 @@ async def load_lead(lead_id: str) -> Lead:
 @router.get("/leads/{lead_id}")
 async def get_lead(lead_id: str) -> dict[str, Any]:
     return (await load_lead(lead_id)).to_detail().model_dump(mode="json")
+
+
+@router.patch("/leads/{lead_id}")
+async def patch_lead(lead_id: str, edit: LeadEdit) -> dict[str, Any]:
+    try:
+        lead = await edit_lead(lead_id, edit)
+    except InvalidState as e:
+        raise ApiError(409, "invalid_state", str(e)) from None
+    if lead is None:
+        raise ApiError(404, "not_found", "Lead not found.")
+    return lead.to_detail().model_dump(mode="json")
+
+
+@router.post("/leads/{lead_id}/approve")
+async def approve_lead(lead_id: str) -> dict[str, Any]:
+    return await _decide(lead_id, approve=True)
+
+
+@router.post("/leads/{lead_id}/reject")
+async def reject_lead(lead_id: str) -> dict[str, Any]:
+    return await _decide(lead_id, approve=False)
+
+
+async def _decide(lead_id: str, approve: bool) -> dict[str, Any]:
+    try:
+        lead = await decide(lead_id, approve)
+    except InvalidState as e:
+        raise ApiError(409, "invalid_state", str(e)) from None
+    if lead is None:
+        raise ApiError(404, "not_found", "Lead not found.")
+    return lead.to_detail().model_dump(mode="json")
 
 
 @router.post("/leads/{lead_id}/webhook/retry")
