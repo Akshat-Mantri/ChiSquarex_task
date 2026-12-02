@@ -1,15 +1,21 @@
 """HTTP API routes."""
 
+import csv
+import io
 import json
+from datetime import datetime, timezone
 from typing import Any
 
-from fastapi import APIRouter, Request
+from fastapi import APIRouter, Query, Request, Response
 from pydantic import BaseModel, ConfigDict
 from fastapi.responses import JSONResponse
 from starlette.datastructures import UploadFile  # what request.form() returns (FastAPI's is a subclass)
 
 from app.batch import MAX_FILE_BYTES, CsvError, batch_status, create_batch, parse_csv, worker
 from app.models import MAX_TEXT_CHARS, SOURCES, LeadStatus, source_warning
+from sqlalchemy import func, or_, select
+from sqlalchemy.sql.elements import ColumnElement
+
 from app.db import Lead, SessionLocal
 from app.pipeline import process_lead
 from app.review import InvalidState, LeadEdit, decide, edit_lead
@@ -123,6 +129,95 @@ async def get_batch(batch_id: str) -> dict[str, Any]:
     if status is None:
         raise ApiError(404, "not_found", "Batch not found.")
     return status
+
+
+# --- dashboard list + export (registered before /leads/{lead_id} so "export.csv" isn't taken as an id) ---
+
+MAX_EXPORT_ROWS = 5000
+EXPORT_COLUMNS = [
+    "lead_id", "created_at", "status", "source", "channel", "external_id", "contact_name", "email",
+    "company_name", "company_domain", "intent", "urgency", "budget", "confidence_score", "missing_fields",
+    "domain_valid", "is_free_email", "website_live", "website_status_code", "website_title",
+    "enrichment_errors", "routing_reason", "webhook_status", "summary", "raw_text",
+]
+
+
+def lead_filters(status: str, q: str | None) -> list[ColumnElement[bool]]:
+    filters: list[ColumnElement[bool]] = []
+    status = status.strip().upper()
+    if status != "ALL":
+        if status not in LeadStatus.__members__:
+            raise ApiError(400, "validation_error", f"status must be ALL or one of {', '.join(LeadStatus)}.", "status")
+        filters.append(Lead.status == status)
+    if q and q.strip():
+        escaped = q.strip().replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+        pattern = f"%{escaped}%"
+        filters.append(or_(Lead.raw_text.ilike(pattern, escape="\\"), Lead.routing_reason.ilike(pattern, escape="\\"),
+                           Lead.id.ilike(pattern, escape="\\")))
+    return filters
+
+
+def lead_summary(lead: Lead) -> dict[str, Any]:
+    e = lead.extracted
+    return {
+        "lead_id": lead.id, "created_at": lead.created_at.isoformat(), "status": lead.status,
+        "source": lead.source, "channel": lead.channel, "contact_name": e.get("contact_name"),
+        "email": e.get("email"), "company_name": e.get("company_name"), "intent": e.get("intent"),
+        "urgency": e.get("urgency"), "confidence_score": e.get("confidence_score"),
+        "webhook_status": lead.webhook_status, "summary": e.get("summary"),
+    }
+
+
+@router.get("/leads")
+async def list_leads(
+    status: str = "ALL",
+    q: str | None = Query(default=None, max_length=200),
+    limit: int = Query(default=50, ge=1, le=200),
+    offset: int = Query(default=0, ge=0),
+) -> dict[str, Any]:
+    filters = lead_filters(status, q)
+    search_only = lead_filters("ALL", q)  # tab counts ignore the status filter
+    async with SessionLocal() as session:
+        leads = (await session.execute(
+            select(Lead).where(*filters).order_by(Lead.created_at.desc(), Lead.id).limit(limit).offset(offset)
+        )).scalars().all()
+        total = (await session.execute(select(func.count()).select_from(Lead).where(*filters))).scalar_one()
+        by_status = (await session.execute(
+            select(Lead.status, func.count()).where(*search_only).group_by(Lead.status)
+        )).all()
+    counts = {s.value: 0 for s in LeadStatus}
+    counts.update({status_: n for status_, n in by_status})
+    counts["ALL"] = sum(counts.values())
+    return {"items": [lead_summary(lead) for lead in leads], "total": total, "limit": limit, "offset": offset,
+            "counts": counts}
+
+
+def csv_safe(value: Any) -> str:
+    """Neutralise spreadsheet formula injection (cells starting with = + - @ tab CR)."""
+    if value is None:
+        return ""
+    text = "; ".join(map(str, value)) if isinstance(value, list) else str(value)
+    return "'" + text if text[:1] in ("=", "+", "-", "@", "\t", "\r") else text
+
+
+@router.get("/leads/export.csv")
+async def export_leads(status: str = "ALL", q: str | None = Query(default=None, max_length=200)) -> Response:
+    filters = lead_filters(status, q)
+    async with SessionLocal() as session:
+        leads = (await session.execute(
+            select(Lead).where(*filters).order_by(Lead.created_at.desc()).limit(MAX_EXPORT_ROWS)
+        )).scalars().all()
+
+    out = io.StringIO()
+    writer = csv.writer(out)
+    writer.writerow(EXPORT_COLUMNS)
+    for lead in leads:
+        flat = {**lead.extracted, **lead.enrichment, **lead_summary(lead), "external_id": lead.external_id,
+                "routing_reason": lead.routing_reason, "raw_text": lead.raw_text}
+        writer.writerow([csv_safe(flat.get(col)) for col in EXPORT_COLUMNS])
+    filename = f"leads-{status.strip().lower() or 'all'}-{datetime.now(timezone.utc):%Y%m%d-%H%M}.csv"
+    return Response("\ufeff" + out.getvalue(), media_type="text/csv; charset=utf-8",
+                    headers={"Content-Disposition": f'attachment; filename="{filename}"'})
 
 
 async def load_lead(lead_id: str) -> Lead:
