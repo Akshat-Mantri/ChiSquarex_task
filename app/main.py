@@ -39,6 +39,20 @@ async def lifespan(_: FastAPI) -> AsyncIterator[None]:
 app = FastAPI(title="Lead Intake & Triage Pipeline", lifespan=lifespan)
 app.include_router(router)
 
+# The dashboard only loads its own files; lead text is rendered as text, and CSP is a second line of defence.
+CSP = "default-src 'self'; img-src 'self' data:; object-src 'none'; base-uri 'none'; frame-ancestors 'none'"
+
+
+@app.middleware("http")
+async def security_headers(request: Request, call_next):  # type: ignore[no-untyped-def]
+    response = await call_next(request)
+    response.headers["X-Content-Type-Options"] = "nosniff"
+    response.headers["Referrer-Policy"] = "no-referrer"
+    response.headers["X-Frame-Options"] = "DENY"
+    if not request.url.path.startswith(("/docs", "/redoc")):  # Swagger UI loads assets from a CDN
+        response.headers["Content-Security-Policy"] = CSP
+    return response
+
 
 def error_response(status: int, code: str, message: str, field: str | None = None, **extra: object) -> JSONResponse:
     body: dict[str, object] = {"error": code, "message": message}
