@@ -7,11 +7,12 @@ import io
 import logging
 from collections.abc import Iterable
 from dataclasses import dataclass, field
+from typing import Any
 
 from sqlalchemy import select, update
 
-from app.db import Batch, BatchRow, SessionLocal
-from app.models import MAX_TEXT_CHARS, SOURCES
+from app.db import Batch, BatchRow, Lead, SessionLocal
+from app.models import MAX_TEXT_CHARS, SOURCES, source_warning
 from app.pipeline import clean_text, content_hash, process_lead
 
 log = logging.getLogger(__name__)
@@ -103,7 +104,7 @@ def parse_csv(data: bytes) -> tuple[list[ParsedRow], list[str]]:
         if source in SOURCES:
             row.source = source
         else:
-            row.warnings.append(f"source {source[:40]!r} not recognised; stored as 'unknown'")
+            row.warnings.append(source_warning(source or None))
 
         if len(cells) > len(headers):
             row.error = f"row has {len(cells)} cells but the header has {len(headers)} (unquoted comma?)"
@@ -227,3 +228,45 @@ async def requeue_unfinished() -> int:
         await session.commit()
     worker.enqueue(ids)
     return len(ids)
+
+
+ROW_STATUSES = ("PENDING", "PROCESSING", "DONE", "DUPLICATE", "FAILED")
+
+
+async def batch_status(batch_id: str) -> dict[str, Any] | None:
+    async with SessionLocal() as session:
+        batch = await session.get(Batch, batch_id)
+        if batch is None:
+            return None
+        rows = (await session.execute(
+            select(BatchRow, Lead.status).outerjoin(Lead, Lead.id == BatchRow.lead_id)
+            .where(BatchRow.batch_id == batch_id).order_by(BatchRow.row_number)
+        )).all()
+
+    counts = {s: 0 for s in ROW_STATUSES}
+    for row, _ in rows:
+        counts[row.status] += 1
+    return {
+        "batch_id": batch.id,
+        "filename": batch.filename,
+        "created_at": batch.created_at.isoformat(),
+        "total_rows": batch.total_rows,
+        "notes": batch.notes,
+        "counts": counts,
+        "finished": counts["PENDING"] + counts["PROCESSING"] == 0,
+        "rows": [
+            {
+                "row_number": row.row_number,
+                "status": row.status,
+                "lead_id": row.lead_id,
+                "lead_status": lead_status,
+                "source": row.source,
+                "external_id": row.external_id,
+                "error": row.error,
+                "warnings": row.warnings,
+                "duplicate_of_row": row.duplicate_of_row,
+                "preview": row.raw_text[:100],
+            }
+            for row, lead_status in rows
+        ],
+    }

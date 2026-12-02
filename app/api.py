@@ -7,8 +7,8 @@ from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse
 from starlette.datastructures import UploadFile  # what request.form() returns (FastAPI's is a subclass)
 
-from app.batch import MAX_FILE_BYTES, CsvError, create_batch, parse_csv, worker
-from app.models import MAX_TEXT_CHARS, SOURCES
+from app.batch import MAX_FILE_BYTES, CsvError, batch_status, create_batch, parse_csv, worker
+from app.models import MAX_TEXT_CHARS, SOURCES, source_warning
 from app.pipeline import process_lead, to_lead_out
 
 MAX_BODY_BYTES = 64 * 1024
@@ -60,7 +60,7 @@ def validate_ingest(payload: Any) -> tuple[str, str, str | None, tuple[str, ...]
     if isinstance(source, str) and source.strip().lower() in SOURCES:
         source = source.strip().lower()
     else:
-        warnings.append(f"source {str(source)[:40]!r} not recognised; stored as 'unknown'")
+        warnings.append(source_warning(source))
         source = "unknown"
 
     external_id = payload.get("external_id")
@@ -111,3 +111,11 @@ async def upload_batch(request: Request) -> dict[str, Any]:
     worker.enqueue(pending)
     return {"batch_id": batch.id, "total_rows": batch.total_rows, "queued_rows": len(pending),
             "notes": notes, "status_url": f"/api/batches/{batch.id}"}
+
+
+@router.get("/batches/{batch_id}")
+async def get_batch(batch_id: str) -> dict[str, Any]:
+    status = await batch_status(batch_id)
+    if status is None:
+        raise ApiError(404, "not_found", "Batch not found.")
+    return status
