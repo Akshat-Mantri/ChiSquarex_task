@@ -144,3 +144,8 @@ pre.raw {
 .timeline .detail { word-break: break-word; }
 details summary { cursor: pointer; font-weight: 600; font-size: 0.9rem; margin-top: 16px; }
 @media (max-width: 600px) { .kv { grid-template-columns: 1fr; } .kv dt { margin-top: 6px; } }
+
+.actions { display: flex; gap: 8px; align-items: center; margin-top: 12px; flex-wrap: wrap; }
+.edit-grid { display: grid; grid-template-columns: 150px 1fr; gap: 6px 12px; align-items: center; }
+.edit-grid label { margin: 0; font-weight: 500; color: var(--muted); }
+@media (max-width: 600px) { .edit-grid { grid-template-columns: 1fr; } }
