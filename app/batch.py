@@ -192,6 +192,9 @@ class BatchWorker:
         self._tasks: list[asyncio.Task[None]] = []
 
     def start(self, concurrency: int) -> None:
+        # A fresh queue per start: a Queue is bound to the event loop that first uses it.
+        # Nothing is lost: rows still PENDING in the DB are re-queued by requeue_unfinished().
+        self.queue = asyncio.Queue()
         self._tasks = [asyncio.create_task(self._run()) for _ in range(max(concurrency, 1))]
 
     async def stop(self) -> None:
