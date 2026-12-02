@@ -1,16 +1,24 @@
 """Bulk CSV intake: parsing/validation and batch creation."""
 
+import asyncio
 import codecs
 import csv
 import io
+import logging
+from collections.abc import Iterable
 from dataclasses import dataclass, field
+
+from sqlalchemy import select, update
 
 from app.db import Batch, BatchRow, SessionLocal
 from app.models import MAX_TEXT_CHARS, SOURCES
-from app.pipeline import clean_text, content_hash
+from app.pipeline import clean_text, content_hash, process_lead
+
+log = logging.getLogger(__name__)
 
 MAX_FILE_BYTES = 1_000_000
 MAX_ROWS = 200
+ROW_TIMEOUT_S = 180  # safety net; LLM + enrichment have their own, shorter timeouts
 REQUIRED_HEADERS = ("source", "raw_text")
 OPTIONAL_HEADERS = ("external_id",)
 
@@ -140,3 +148,82 @@ async def create_batch(filename: str, rows: list[ParsedRow], notes: list[str]) -
         session.add_all(db_rows)
         await session.commit()
     return batch, [r.id for r in db_rows if r.status == "PENDING"]
+
+
+async def process_row(row_id: int) -> None:
+    """Run one CSV row through the shared pipeline. A failure only affects this row."""
+    async with SessionLocal() as session:
+        row = await session.get(BatchRow, row_id)
+        if row is None or row.status != "PENDING":
+            return
+        row.status = "PROCESSING"
+        await session.commit()
+
+    lead_id, error = None, None
+    try:
+        async with asyncio.timeout(ROW_TIMEOUT_S):
+            lead, duplicate = await process_lead(
+                raw_text=row.raw_text, source=row.source, channel="csv", external_id=row.external_id,
+                warnings=tuple(row.warnings), origin=f"batch {row.batch_id} row {row.row_number}",
+            )
+        status, lead_id = ("DUPLICATE" if duplicate else "DONE"), lead.id
+    except TimeoutError:
+        status, error = "FAILED", f"processing timed out after {ROW_TIMEOUT_S}s"
+    except Exception as e:
+        log.exception("batch row %s failed", row_id)
+        status, error = "FAILED", f"processing error ({type(e).__name__})"
+
+    async with SessionLocal() as session:
+        await session.execute(update(BatchRow).where(BatchRow.id == row_id)
+                              .values(status=status, lead_id=lead_id, error=error))
+        if lead_id:  # rows marked as in-file duplicates of this one point at the same lead
+            await session.execute(update(BatchRow).where(
+                BatchRow.batch_id == row.batch_id, BatchRow.duplicate_of_row == row.row_number,
+            ).values(lead_id=lead_id))
+        await session.commit()
+
+
+class BatchWorker:
+    """A fixed pool of N tasks consuming row ids from a queue: at most N rows in flight, ever."""
+
+    def __init__(self) -> None:
+        self.queue: asyncio.Queue[int] = asyncio.Queue()
+        self._tasks: list[asyncio.Task[None]] = []
+
+    def start(self, concurrency: int) -> None:
+        self._tasks = [asyncio.create_task(self._run()) for _ in range(max(concurrency, 1))]
+
+    async def stop(self) -> None:
+        for task in self._tasks:
+            task.cancel()
+        await asyncio.gather(*self._tasks, return_exceptions=True)
+        self._tasks = []
+
+    def enqueue(self, row_ids: Iterable[int]) -> None:
+        for row_id in row_ids:
+            self.queue.put_nowait(row_id)
+
+    async def _run(self) -> None:
+        while True:
+            row_id = await self.queue.get()
+            try:
+                await process_row(row_id)
+            except Exception:  # e.g. DB briefly unreachable; never let the worker die
+                log.exception("worker failed on batch row %s", row_id)
+            finally:
+                self.queue.task_done()
+
+
+worker = BatchWorker()
+
+
+async def requeue_unfinished() -> int:
+    """After a restart, pick up rows that were queued or mid-flight when the process died."""
+    async with SessionLocal() as session:
+        await session.execute(update(BatchRow).where(BatchRow.status == "PROCESSING").values(status="PENDING"))
+        ids = (await session.execute(
+            select(BatchRow.id).where(BatchRow.status == "PENDING").order_by(BatchRow.id)
+        )).scalars().all()
+        await session.commit()
+    worker.enqueue(ids)
+    return len(ids)

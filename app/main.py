@@ -11,6 +11,8 @@ from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 
 from app.api import ApiError, router
+from app.batch import requeue_unfinished, worker
+from app.config import get_settings
 from app.db import init_db
 
 STATIC_DIR = Path(__file__).resolve().parent.parent / "static"
@@ -22,7 +24,12 @@ log = logging.getLogger("app")
 @asynccontextmanager
 async def lifespan(_: FastAPI) -> AsyncIterator[None]:
     await init_db()
+    worker.start(get_settings().batch_concurrency)
+    requeued = await requeue_unfinished()
+    if requeued:
+        log.info("re-queued %d unfinished CSV rows after restart", requeued)
     yield
+    await worker.stop()
 
 
 app = FastAPI(title="Lead Intake & Triage Pipeline", lifespan=lifespan)
