@@ -12,3 +12,9 @@ import pytest  # noqa: E402
 @pytest.fixture
 def anyio_backend():
     return "asyncio"
+
+
+@pytest.fixture(autouse=True)
+def _clear_enrichment_cache():
+    from app import enrich
+    enrich._cache.clear()

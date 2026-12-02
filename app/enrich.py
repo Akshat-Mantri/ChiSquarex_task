@@ -6,6 +6,7 @@ import ipaddress
 import re
 import socket
 import time
+from collections.abc import Awaitable, Callable
 from typing import Any
 from urllib.parse import urljoin, urlsplit
 
@@ -23,6 +24,25 @@ MAX_REDIRECTS = 3
 MAX_BODY_BYTES = 512 * 1024
 USER_AGENT = "Mozilla/5.0 (compatible; LeadTriageBot/1.0)"
 _TITLE_RE = re.compile(r"<title[^>]*>(.*?)</title>", re.IGNORECASE | re.DOTALL)
+CACHE_TTL_S = 300
+CACHE_MAX_ENTRIES = 1000
+
+# (check, domain) -> (expires_at, result). Process-local; failures are cached too so a batch
+# with 20 rows from one dead domain doesn't hit it 20 times.
+_cache: dict[tuple[str, str], tuple[float, Any]] = {}
+
+
+async def _cached(check: str, domain: str, fn: Callable[[str], Awaitable[Any]]) -> tuple[Any, bool]:
+    """Return (result, was_cached)."""
+    key = (check, domain)
+    hit = _cache.get(key)
+    if hit and hit[0] > time.monotonic():
+        return hit[1], True
+    result = await fn(domain)
+    if len(_cache) >= CACHE_MAX_ENTRIES:
+        _cache.pop(next(iter(_cache)))  # drop the oldest insertion
+    _cache[key] = (time.monotonic() + CACHE_TTL_S, result)
+    return result, False
 
 
 async def _resolve(domain: str, rtype: str) -> list[str]:
@@ -156,12 +176,13 @@ async def enrich(extracted: Extracted) -> tuple[Enrichment, list[dict[str, Any]]
     if email_domain:
         result.is_free_email = is_free_email_domain(email_domain)
         started = time.monotonic()
+        cached = False
         try:
-            result.domain_valid, notes = await check_email_domain(email_domain)
+            (result.domain_valid, notes), cached = await _cached("mx", email_domain, check_email_domain)
         except Exception as e:  # defensive: enrichment must never crash the pipeline
             result.domain_valid, notes = False, [f"DNS check crashed ({type(e).__name__})"]
         result.enrichment_errors += notes
-        detail = f"{email_domain}: {'valid' if result.domain_valid else 'invalid'}"
+        detail = f"{email_domain}: {'valid' if result.domain_valid else 'invalid'}" + (" (cached)" if cached else "")
         detail += f", free provider={result.is_free_email}" + "".join(f"; {n}" for n in notes)
         events.append(trace_event("dns_mx", "ok" if result.domain_valid else "error", detail, _ms(started)))
     else:
@@ -172,14 +193,16 @@ async def enrich(extracted: Extracted) -> tuple[Enrichment, list[dict[str, Any]]
     site = extracted.company_domain or (email_domain if email_domain and not result.is_free_email else None)
     if site:
         started = time.monotonic()
+        cached = False
         try:
-            status, title, notes = await check_website(site)
+            (status, title, notes), cached = await _cached("website", site, check_website)
         except Exception as e:  # defensive, as above
             status, title, notes = None, None, [f"website check crashed ({type(e).__name__})"]
         result.website_status_code, result.website_title = status, title
         result.website_live = status is not None and 200 <= status < 400
         result.enrichment_errors += notes
-        detail = f"{site}: HTTP {status}" + (f", title {title!r}" if title else "") + "".join(f"; {n}" for n in notes)
+        detail = (f"{site}: HTTP {status}" + (" (cached)" if cached else "")
+                  + (f", title {title!r}" if title else "") + "".join(f"; {n}" for n in notes))
         events.append(trace_event("website", "ok" if result.website_live else "error", detail, _ms(started)))
     else:
         result.enrichment_errors.append("no company domain to check")
