@@ -164,3 +164,21 @@ async def test_website_live_definition(monkeypatch, status, live):
     monkeypatch.setattr(en, "check_website", site)
     result, _ = await en.enrich(Extracted(email="a@acme.com", company_domain="acme.com"))
     assert result.website_live is live and result.website_status_code == status
+
+
+async def test_repeated_domain_served_from_cache(monkeypatch):
+    calls = []
+
+    async def counting_dns(domain):
+        calls.append(domain)
+        return True, []
+
+    async def site(domain):
+        return 200, "Acme", []
+
+    monkeypatch.setattr(en, "check_email_domain", counting_dns)
+    monkeypatch.setattr(en, "check_website", site)
+    await en.enrich(Extracted(email="a@acme.com"))
+    _, events = await en.enrich(Extracted(email="b@acme.com"))
+    assert calls == ["acme.com"]
+    assert "(cached)" in events[0]["detail"] and "(cached)" in events[1]["detail"]
