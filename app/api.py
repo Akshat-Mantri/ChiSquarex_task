@@ -21,7 +21,8 @@ from app.pipeline import process_lead
 from app.review import InvalidState, LeadEdit, decide, edit_lead
 from app.webhook import deliver, get_webhook_url, mask_url, send_test, set_webhook_url, validate_webhook_url
 
-MAX_BODY_BYTES = 64 * 1024
+# 10k characters of JSON-escaped non-ASCII text (e.g. "\ud83d\ude00" = 12 bytes per emoji) is ~120 KB.
+MAX_BODY_BYTES = 128 * 1024
 MAX_UPLOAD_BYTES = MAX_FILE_BYTES + 64 * 1024  # file plus multipart overhead
 
 router = APIRouter(prefix="/api")
