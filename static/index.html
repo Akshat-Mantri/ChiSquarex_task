@@ -4,9 +4,44 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Lead Triage</title>
+  <link rel="stylesheet" href="/styles.css">
+  <script src="/app.js" defer></script>
 </head>
 <body>
-  <h1>Lead Intake &amp; Triage</h1>
-  <p>Dashboard coming soon. API health: <a href="/healthz">/healthz</a></p>
+  <header class="topbar">
+    <div>
+      <h1>Lead Intake &amp; Triage</h1>
+      <p class="muted">Paste a lead or POST to <code>/api/ingest</code>. The LLM extracts fields; the final status is decided by code.</p>
+    </div>
+  </header>
+
+  <main>
+    <section class="card" id="intake">
+      <div class="tab-panel" id="tab-paste">
+        <div class="presets" id="presets"><span class="muted">Try a sample:</span></div>
+        <form id="lead-form">
+          <div class="form-row">
+            <label for="source">Source</label>
+            <select id="source">
+              <option value="email">email</option>
+              <option value="form">form</option>
+              <option value="dm">dm</option>
+              <option value="transcript">transcript</option>
+            </select>
+          </div>
+          <label for="raw-text">Lead text</label>
+          <textarea id="raw-text" rows="6" maxlength="10000"
+                    placeholder="Paste an email, form submission, DM or call transcript..."></textarea>
+          <div class="form-actions">
+            <span id="char-count" class="muted">0 / 10000</span>
+            <button type="submit" class="btn" id="submit-lead">Process lead</button>
+          </div>
+        </form>
+        <div id="lead-result" class="result" hidden></div>
+      </div>
+    </section>
+  </main>
+
+  <div id="toast" role="status" hidden></div>
 </body>
 </html>
