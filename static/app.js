@@ -57,9 +57,12 @@ function badge(status, label) {
   return h("span", { class: `badge s-${String(status || "").toLowerCase()}` }, text);
 }
 
-function formatTime(iso) {
+function formatTime(iso, compact = false) {
   const date = new Date(iso);
-  return Number.isNaN(date.getTime()) ? "" : date.toLocaleString();
+  if (Number.isNaN(date.getTime())) return "";
+  return compact
+    ? date.toLocaleString(undefined, { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })
+    : date.toLocaleString();
 }
 
 // ---------------------------------------------------------------------------
@@ -112,6 +115,7 @@ function setupLeadForm() {
     try {
       const { status, body } = await api("/api/ingest", jsonRequest("POST", { source: $("#source").value, raw_text: rawText }));
       renderLeadResult(body, status === 200 && body.duplicate);
+      loadLeads();
     } catch (err) {
       result.replaceChildren(h("p", { class: "s-error badge" }, "Error"), h("p", null, err.message));
     } finally {
@@ -198,6 +202,7 @@ async function pollBatch(batchId) {
       const { body } = await api(`/api/batches/${encodeURIComponent(batchId)}`);
       failures = 0;
       renderBatch(body);
+      loadLeads();
       if (body.finished) {
         toast(`Batch finished: ${body.counts.DONE} processed, ${body.counts.DUPLICATE} duplicates, ${body.counts.FAILED} failed.`);
         return;
@@ -229,8 +234,92 @@ function renderBatch(batch) {
   )));
 }
 
+// ---------------------------------------------------------------------------
+// Dashboard: filter tabs, search, paging, export of the current view
+// ---------------------------------------------------------------------------
+
+const FILTERS = [
+  ["ALL", "All"], ["AUTO_QUALIFIED", "Auto-qualified"], ["NEEDS_REVIEW", "Needs review"],
+  ["APPROVED", "Approved"], ["REJECTED", "Rejected"],
+];
+const view = { status: "ALL", q: "", offset: 0, limit: 25 };
+let loadSeq = 0;  // ignore responses that arrive after a newer request
+
+function viewParams(extra = {}) {
+  const params = new URLSearchParams({ status: view.status, ...extra });
+  if (view.q) params.set("q", view.q);
+  return params;
+}
+
+async function loadLeads() {
+  const seq = ++loadSeq;
+  const params = viewParams({ limit: view.limit, offset: view.offset });
+  $("#export").href = `/api/leads/export.csv?${viewParams()}`;
+  try {
+    const { body } = await api(`/api/leads?${params}`);
+    if (seq !== loadSeq) return;
+    renderFilters(body.counts);
+    renderLeads(body);
+  } catch (err) {
+    if (seq !== loadSeq) return;
+    $("#leads").replaceChildren(h("tr", null, h("td", { colspan: 10, class: "empty" }, `Could not load leads: ${err.message}`)));
+  }
+}
+
+function renderFilters(counts) {
+  $("#filters").replaceChildren(...FILTERS.map(([status, label]) => h("button", {
+    type: "button", role: "tab", class: `chip filter${view.status === status ? " active" : ""}`,
+    onclick: () => { view.status = status; view.offset = 0; loadLeads(); },
+  }, label, h("span", { class: "count" }, counts[status] ?? 0))));
+}
+
+function renderLeads({ items, total }) {
+  if (!items.length) {
+    const message = view.q || view.status !== "ALL" ? "No leads match this view." : "No leads yet: try a sample above.";
+    $("#leads").replaceChildren(h("tr", null, h("td", { colspan: 10, class: "empty" }, message)));
+  } else {
+    $("#leads").replaceChildren(...items.map((lead) => h("tr", { onclick: () => openLead(lead.lead_id), tabindex: 0,
+      onkeydown: (e) => { if (e.key === "Enter") openLead(lead.lead_id); } },
+      h("td", { class: "small nowrap", title: formatTime(lead.created_at) }, formatTime(lead.created_at, true)),
+      h("td", null, badge(lead.status)),
+      h("td", null, lead.contact_name || lead.email || h("span", { class: "muted" }, "-"),
+        lead.contact_name && lead.email ? h("div", { class: "muted small" }, lead.email) : null),
+      h("td", null, lead.company_name || h("span", { class: "muted" }, "-")),
+      h("td", null, lead.intent),
+      h("td", null, lead.urgency),
+      h("td", null, typeof lead.confidence_score === "number" ? lead.confidence_score.toFixed(2) : "-"),
+      h("td", { class: "small" }, lead.channel),
+      h("td", null, lead.webhook_status === "NONE" ? h("span", { class: "muted" }, "-")
+        : badge(lead.webhook_status, lead.webhook_status.toLowerCase().replace("_", " "))),
+      h("td", { class: "clip", title: lead.summary || "" }, lead.summary || ""),
+    )));
+  }
+  const first = total ? view.offset + 1 : 0;
+  $("#page-info").textContent = `${first}-${Math.min(view.offset + view.limit, total)} of ${total}`;
+  $("#prev").disabled = view.offset === 0;
+  $("#next").disabled = view.offset + view.limit >= total;
+}
+
+function setupDashboard() {
+  let debounce;
+  $("#search").addEventListener("input", (event) => {
+    clearTimeout(debounce);
+    debounce = setTimeout(() => { view.q = event.target.value.trim(); view.offset = 0; loadLeads(); }, 300);
+  });
+  $("#refresh").addEventListener("click", loadLeads);
+  $("#prev").addEventListener("click", () => { view.offset = Math.max(0, view.offset - view.limit); loadLeads(); });
+  $("#next").addEventListener("click", () => { view.offset += view.limit; loadLeads(); });
+  loadLeads();
+}
+
+// Placeholder until the detail drawer exists.
+function openLead(leadId) {
+  toast(`Lead ${leadId}`);
+}
+
 document.addEventListener("DOMContentLoaded", () => {
   setupLeadForm();
   setupTabs();
   setupCsvUpload();
+  setupDashboard();
 });
