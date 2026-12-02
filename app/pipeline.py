@@ -2,6 +2,7 @@
 
 import hashlib
 import logging
+import time
 import unicodedata
 from typing import Any
 
@@ -12,7 +13,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.db import Lead, SessionLocal
 from app.enrich import enrich
 from app.extract import extract
-from app.models import Enrichment, Extracted, Intent, LeadOut, trace_event
+from app.models import Enrichment, Extracted, Intent, LeadDetail, LeadOut, trace_event
 from app.route import gibberish_reason, route
 
 log = logging.getLogger(__name__)
@@ -51,6 +52,7 @@ async def process_lead(
     warnings: tuple[str, ...] = (), origin: str | None = None,
 ) -> tuple[Lead, bool]:
     """Run the whole pipeline and persist the lead. Returns (lead, is_duplicate). Never raises on bad input."""
+    started = time.monotonic()
     raw_text = clean_text(raw_text)
     trace: list[dict[str, Any]] = [
         trace_event("received", "ok", f"via {channel}, source={source}, {len(raw_text)} chars"
@@ -86,7 +88,8 @@ async def process_lead(
             trace += events
 
     status, reason = route(extracted, enrichment, llm_ok=llm_ok, gibberish=gibberish)
-    trace.append(trace_event("route", "ok", f"{status}: {reason}"))
+    # duration_ms here is the whole pipeline, received -> routed.
+    trace.append(trace_event("route", "ok", f"{status}: {reason}", int((time.monotonic() - started) * 1000)))
 
     lead = Lead(
         source=source, channel=channel, external_id=external_id, raw_text=raw_text, content_hash=digest,
@@ -113,4 +116,12 @@ def to_lead_out(lead: Lead, duplicate: bool = False) -> LeadOut:
     return LeadOut(
         lead_id=lead.id, status=lead.status, extracted=Extracted(**lead.extracted),
         enrichment=Enrichment(**lead.enrichment), routing_reason=lead.routing_reason, duplicate=duplicate,
+    )
+
+
+def to_lead_detail(lead: Lead) -> LeadDetail:
+    return LeadDetail(
+        **to_lead_out(lead).model_dump(), source=lead.source, channel=lead.channel, external_id=lead.external_id,
+        raw_text=lead.raw_text, llm_ok=lead.llm_ok, created_at=lead.created_at, updated_at=lead.updated_at,
+        trace=lead.trace, webhook_status=lead.webhook_status, webhook_attempts=lead.webhook_attempts,
     )
