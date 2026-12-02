@@ -41,10 +41,12 @@ def client(monkeypatch, receiver):
     async def fake_extract(text):
         intent = "SUPPORT" if "support" in text else "SALES"
         return ExtractionResult(Extracted(email="neha@freightpulse.com", company_name="FreightPulse",
-                                          intent=intent, summary="wants a call", confidence_score=0.9,
+                                          intent=intent, summary=text, confidence_score=0.9,
                                           ).with_missing_fields(), True, [])
 
     async def fake_enrich(extracted):
+        if "gmail" in extracted.summary:  # lets a test create a NEEDS_REVIEW lead
+            return Enrichment(domain_valid=True, is_free_email=True), []
         return Enrichment(domain_valid=True, website_live=True, website_status_code=200), []
 
     monkeypatch.setattr(pipeline, "extract", fake_extract)
@@ -138,3 +140,14 @@ def test_send_test_message(client, receiver):
     resp = client.post("/api/settings/webhook/test")
     assert resp.status_code == 200 and resp.json()["ok"] is True
     assert receiver["received"][-1][1]["event"] == "test"
+
+
+def test_approving_a_reviewed_lead_fires_lead_approved(client, receiver):
+    client.put("/api/settings", json={"webhook_url": HOOK})
+    lead_id = ingest(client, "gmail sender wants pricing")
+    assert client.get(f"/api/leads/{lead_id}").json()["status"] == "NEEDS_REVIEW"
+    client.post(f"/api/leads/{lead_id}/approve")
+    lead = wait_webhook(client, lead_id)
+    assert lead["webhook_status"] == "DELIVERED"
+    assert receiver["received"][-1][1]["event"] == "lead.approved"
+    assert receiver["received"][-1][1]["status"] == "APPROVED"
