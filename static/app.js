@@ -312,9 +312,127 @@ function setupDashboard() {
   loadLeads();
 }
 
-// Placeholder until the detail drawer exists.
-function openLead(leadId) {
-  toast(`Lead ${leadId}`);
+// ---------------------------------------------------------------------------
+// Lead detail drawer: everything about one lead, including the audit trace
+// ---------------------------------------------------------------------------
+
+const FIELD_LABELS = {
+  contact_name: "Contact name", email: "Email", company_name: "Company", company_domain: "Company domain",
+  intent: "Intent", urgency: "Urgency", budget: "Budget", summary: "Summary",
+};
+let currentLead = null;
+
+async function openLead(leadId) {
+  $("#drawer").hidden = false;
+  $("#backdrop").hidden = false;
+  $("#drawer-body").replaceChildren(h("p", { class: "muted" }, "Loading..."));
+  try {
+    const { body } = await api(`/api/leads/${encodeURIComponent(leadId)}`);
+    currentLead = body;
+    renderDrawer(body);
+  } catch (err) {
+    $("#drawer-body").replaceChildren(h("p", { class: "error-text" }, err.message));
+  }
+}
+
+function closeDrawer() {
+  $("#drawer").hidden = true;
+  $("#backdrop").hidden = true;
+  currentLead = null;
+}
+
+function kv(rows) {
+  return h("dl", { class: "kv" }, rows.flatMap(([label, value]) => [h("dt", null, label), h("dd", null, value)]));
+}
+
+function shown(value) {
+  return value === null || value === undefined || value === "" ? h("span", { class: "missing" }, "not found") : value;
+}
+
+function yesNo(value) {
+  return value ? "yes" : "no";
+}
+
+function renderDrawer(lead) {
+  const e = lead.extracted;
+  $("#drawer-body").replaceChildren(
+    h("div", { class: "lead-title" }, badge(lead.status),
+      h("h2", null, e.contact_name || e.email || e.company_name || "Unnamed lead")),
+    h("p", { class: "muted small" },
+      `${lead.lead_id} · received ${formatTime(lead.created_at)} via ${lead.channel} (source: ${lead.source})`,
+      lead.external_id ? ` · external id ${lead.external_id}` : "",
+      lead.duplicate ? " · duplicate" : ""),
+    h("div", { class: "callout" }, h("strong", null, "Routing: "), lead.routing_reason),
+    h("div", { id: "review-actions" }),
+
+    h("h3", null, "Extracted fields"),
+    h("div", { id: "extracted-fields" }, renderExtracted(lead)),
+
+    h("h3", null, "Live enrichment"),
+    renderEnrichment(lead.enrichment),
+
+    h("h3", null, "Outbound webhook"),
+    renderWebhook(lead),
+
+    h("h3", null, "Raw input"),
+    h("pre", { class: "raw" }, lead.raw_text),
+
+    h("h3", null, "Execution trace"),
+    h("ol", { class: "timeline" }, lead.trace.map((event) => h("li", { class: `t-${event.status}` },
+      h("div", null, h("strong", null, event.step), " ", badge(event.status, event.status)),
+      h("div", { class: "detail" }, event.detail),
+      h("div", { class: "meta" }, formatTime(event.ts),
+        event.duration_ms !== null && event.duration_ms !== undefined ? ` · ${event.duration_ms} ms` : "")))),
+
+    h("details", null, h("summary", null, "Extracted JSON"),
+      h("pre", { class: "raw" }, JSON.stringify(lead.extracted, null, 2))),
+  );
+}
+
+function renderExtracted(lead) {
+  const e = lead.extracted;
+  return h("div", null,
+    kv([
+      ...Object.keys(FIELD_LABELS).map((field) => [FIELD_LABELS[field], shown(e[field])]),
+      ["Confidence", e.confidence_score.toFixed(2)],
+      ["Missing fields", e.missing_fields.length ? e.missing_fields.join(", ") : "none"],
+      ["LLM extraction", lead.llm_ok ? "ok" : "failed or skipped (see trace)"],
+    ]));
+}
+
+function renderEnrichment(en) {
+  return h("div", null,
+    kv([
+      ["Email domain valid (DNS)", yesNo(en.domain_valid)],
+      ["Free email provider", yesNo(en.is_free_email)],
+      ["Website live", yesNo(en.website_live)],
+      ["Website status code", en.website_status_code ?? "-"],
+      ["Website title", shown(en.website_title)],
+      ["Errors", en.enrichment_errors.length
+        ? h("ul", { class: "small" }, en.enrichment_errors.map((err) => h("li", null, err))) : "none"],
+    ]));
+}
+
+function renderWebhook(lead) {
+  const attempts = lead.webhook_attempts;
+  return h("div", null,
+    h("p", null, "Status: ", lead.webhook_status === "NONE" ? "nothing to send for this status"
+      : badge(lead.webhook_status, lead.webhook_status.toLowerCase().replace("_", " ")),
+      h("span", { id: "webhook-actions" })),
+    attempts.length ? h("div", { class: "table-wrap" }, h("table", { class: "table" },
+      h("thead", null, h("tr", null, ["Time", "Event", "Trigger", "Result", "Duration"].map((c) => h("th", null, c)))),
+      h("tbody", null, attempts.map((a) => h("tr", null,
+        h("td", { class: "small nowrap" }, formatTime(a.ts, true)),
+        h("td", { class: "small" }, a.event, h("div", { class: "muted" }, a.url)),
+        h("td", { class: "small" }, a.trigger),
+        h("td", { class: "small" }, a.ok ? badge("ok", `HTTP ${a.status_code}`) : h("span", { class: "error-text" }, a.error)),
+        h("td", { class: "small" }, `${a.duration_ms} ms`)))))) : null);
+}
+
+function setupDrawer() {
+  $("#close-drawer").addEventListener("click", closeDrawer);
+  $("#backdrop").addEventListener("click", closeDrawer);
+  document.addEventListener("keydown", (event) => { if (event.key === "Escape" && !$("#drawer").hidden) closeDrawer(); });
 }
 
 document.addEventListener("DOMContentLoaded", () => {
@@ -322,4 +440,5 @@ document.addEventListener("DOMContentLoaded", () => {
   setupTabs();
   setupCsvUpload();
   setupDashboard();
+  setupDrawer();
 });
