@@ -1,6 +1,7 @@
 """Pydantic schemas: the public API shapes and the strict parser for LLM output."""
 
 import math
+from datetime import datetime, timezone
 from enum import StrEnum
 from typing import Any
 
@@ -35,6 +36,17 @@ OPTIONAL_FIELDS = ("contact_name", "email", "company_name", "company_domain", "b
 
 # Values models commonly emit instead of a real null.
 _NULL_LIKE = {"", "null", "none", "n/a", "na", "unknown", "not provided", "not stated", "-"}
+
+
+def trace_event(step: str, status: str, detail: str, duration_ms: int | None = None) -> dict[str, Any]:
+    """One audit-trail entry. status is ok | warn | error | skipped."""
+    return {
+        "ts": datetime.now(timezone.utc).isoformat(),
+        "step": step,
+        "status": status,
+        "detail": detail,
+        "duration_ms": duration_ms,
+    }
 
 
 class Extracted(BaseModel):
