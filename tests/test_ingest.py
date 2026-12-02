@@ -68,8 +68,13 @@ def test_missing_raw_text_names_the_field(client, calls):
 
 
 def test_oversized_body_is_413(client, calls):
-    resp = post(client, {"raw_text": "a" * 70_000})
+    resp = post(client, {"raw_text": "a" * 140_000})
     assert resp.status_code == 413
+
+
+def test_max_length_escaped_emoji_is_accepted(client, calls):
+    body = json.dumps({"raw_text": "😀" * 10_000})  # ensure_ascii: 12 bytes per emoji, ~120 KB
+    assert post(client, body).status_code == 201
 
 
 def test_valid_lead_returns_201_with_required_shape(client, calls):
