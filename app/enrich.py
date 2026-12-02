@@ -1,16 +1,28 @@
 """Live enrichment: real DNS lookups for the email domain and an HTTP check of the company website."""
 
+import asyncio
+import html
+import ipaddress
+import re
+import socket
 import time
 from typing import Any
+from urllib.parse import urljoin, urlsplit
 
 import dns.asyncresolver
 import dns.exception
 import dns.resolver
+import httpx
 
 from app.domains import is_free_email_domain
 from app.models import Enrichment, Extracted, trace_event
 
 DNS_TIMEOUT_S = 3.0
+WEBSITE_TIMEOUT_S = 5.0
+MAX_REDIRECTS = 3
+MAX_BODY_BYTES = 512 * 1024
+USER_AGENT = "Mozilla/5.0 (compatible; LeadTriageBot/1.0)"
+_TITLE_RE = re.compile(r"<title[^>]*>(.*?)</title>", re.IGNORECASE | re.DOTALL)
 
 
 async def _resolve(domain: str, rtype: str) -> list[str]:
@@ -45,6 +57,96 @@ async def check_email_domain(domain: str) -> tuple[bool, list[str]]:
     return True, [f"email domain {domain} has no MX record; accepted because it has an A record"]
 
 
+class UnsafeURLError(ValueError):
+    """The URL points somewhere we must not fetch (SSRF guard)."""
+
+
+async def _resolve_host(host: str, port: int) -> list[str]:
+    infos = await asyncio.get_running_loop().getaddrinfo(host, port, type=socket.SOCK_STREAM)
+    return [info[4][0] for info in infos]
+
+
+async def assert_public_url(url: str) -> None:
+    """Raise UnsafeURLError unless url is http(s) on 80/443 and every resolved IP is public."""
+    parts = urlsplit(url)
+    if parts.scheme not in ("http", "https"):
+        raise UnsafeURLError(f"scheme {parts.scheme or '(none)'!r} not allowed")
+    if parts.username or parts.password:
+        raise UnsafeURLError("credentials in URL not allowed")
+    try:
+        port = parts.port
+    except ValueError:
+        raise UnsafeURLError("invalid port") from None
+    if port not in (None, 80, 443):
+        raise UnsafeURLError(f"port {port} not allowed")
+    host = parts.hostname
+    if not host:
+        raise UnsafeURLError("missing hostname")
+
+    try:
+        addresses = await _resolve_host(host, port or (443 if parts.scheme == "https" else 80))
+    except OSError:
+        raise UnsafeURLError(f"{host} does not resolve") from None
+    for addr in addresses:
+        ip = ipaddress.ip_address(addr.split("%", 1)[0])  # drop IPv6 zone id
+        if isinstance(ip, ipaddress.IPv6Address) and ip.ipv4_mapped:
+            ip = ip.ipv4_mapped
+        if not ip.is_global or ip.is_multicast:
+            raise UnsafeURLError(f"{host} resolves to non-public address {ip}")
+
+
+async def _get_following_redirects(client: httpx.AsyncClient, url: str) -> tuple[int, str | None, str]:
+    """GET url, following up to MAX_REDIRECTS redirects and re-checking each hop."""
+    for _ in range(MAX_REDIRECTS + 1):
+        await assert_public_url(url)
+        async with client.stream("GET", url) as resp:
+            if resp.is_redirect:
+                url = urljoin(url, resp.headers["location"])
+                continue
+            body = b""
+            async for chunk in resp.aiter_bytes():
+                body += chunk
+                if len(body) >= MAX_BODY_BYTES:
+                    break
+            return resp.status_code, extract_title(body.decode(resp.encoding or "utf-8", "replace")), url
+    raise UnsafeURLError(f"more than {MAX_REDIRECTS} redirects")
+
+
+def extract_title(page: str) -> str | None:
+    match = _TITLE_RE.search(page)
+    if not match:
+        return None
+    title = " ".join(html.unescape(match.group(1)).split())
+    return title[:200] or None
+
+
+async def check_website(domain: str) -> tuple[int | None, str | None, list[str]]:
+    """Return (final status code, page title, notes). Strict overall timeout, never raises."""
+    notes: list[str] = []
+    try:
+        async with asyncio.timeout(WEBSITE_TIMEOUT_S), httpx.AsyncClient(
+            follow_redirects=False, timeout=WEBSITE_TIMEOUT_S, trust_env=False,
+            headers={"User-Agent": USER_AGENT},
+        ) as client:
+            try:
+                status, title, _ = await _get_following_redirects(client, f"https://{domain}/")
+            except httpx.ConnectError as e:  # includes TLS failures; try plain http once
+                notes.append(f"https://{domain} failed ({type(e).__name__}); tried http")
+                status, title, _ = await _get_following_redirects(client, f"http://{domain}/")
+    except TimeoutError:
+        return None, None, [*notes, f"website {domain} timed out after {WEBSITE_TIMEOUT_S:g}s"]
+    except UnsafeURLError as e:
+        return None, None, [*notes, f"website {domain} not fetched: {e}"]
+    except httpx.HTTPError as e:
+        return None, None, [*notes, f"website {domain} unreachable ({type(e).__name__})"]
+
+    if status in (401, 403):
+        notes.append(f"website {domain} reachable but blocked our check (HTTP {status})")
+    elif not 200 <= status < 400:
+        notes.append(f"website {domain} returned HTTP {status}")
+    return status, title, notes
+
+
 async def enrich(extracted: Extracted) -> tuple[Enrichment, list[dict[str, Any]]]:
     """Never raises: every failure is recorded in enrichment_errors and the trace."""
     result = Enrichment()
@@ -65,6 +167,23 @@ async def enrich(extracted: Extracted) -> tuple[Enrichment, list[dict[str, Any]]
     else:
         result.enrichment_errors.append("no email address to verify")
         events.append(trace_event("dns_mx", "skipped", "no email address extracted"))
+
+    # Website: the company domain, or failing that a business (non-free) email domain.
+    site = extracted.company_domain or (email_domain if email_domain and not result.is_free_email else None)
+    if site:
+        started = time.monotonic()
+        try:
+            status, title, notes = await check_website(site)
+        except Exception as e:  # defensive, as above
+            status, title, notes = None, None, [f"website check crashed ({type(e).__name__})"]
+        result.website_status_code, result.website_title = status, title
+        result.website_live = status is not None and 200 <= status < 400
+        result.enrichment_errors += notes
+        detail = f"{site}: HTTP {status}" + (f", title {title!r}" if title else "") + "".join(f"; {n}" for n in notes)
+        events.append(trace_event("website", "ok" if result.website_live else "error", detail, _ms(started)))
+    else:
+        result.enrichment_errors.append("no company domain to check")
+        events.append(trace_event("website", "skipped", "no company domain or business email domain"))
 
     return result, events
 
