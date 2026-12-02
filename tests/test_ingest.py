@@ -160,6 +160,8 @@ def test_lead_detail_has_full_trace(client, calls):
     detail = client.get(f"/api/leads/{lead_id}").json()
     assert detail["raw_text"].startswith("trace me")
     assert [e["step"] for e in detail["trace"]][:2] == ["received", "prefilter"]
-    assert detail["trace"][-1]["step"] == "route" and detail["trace"][-1]["duration_ms"] is not None
+    # The background webhook task may append its own event after "route", so look it up by step.
+    route_event = next(e for e in detail["trace"] if e["step"] == "route")
+    assert route_event["duration_ms"] is not None
     assert "webhook_status" in detail and detail["webhook_attempts"] == [] and detail["created_at"]
     assert client.get("/api/leads/nope").status_code == 404
