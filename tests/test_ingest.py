@@ -156,5 +156,5 @@ def test_lead_detail_has_full_trace(client, calls):
     assert detail["raw_text"].startswith("trace me")
     assert [e["step"] for e in detail["trace"]][:2] == ["received", "prefilter"]
     assert detail["trace"][-1]["step"] == "route" and detail["trace"][-1]["duration_ms"] is not None
-    assert detail["webhook_status"] == "NOT_CONFIGURED" and detail["created_at"]
+    assert "webhook_status" in detail and detail["webhook_attempts"] == [] and detail["created_at"]
     assert client.get("/api/leads/nope").status_code == 404

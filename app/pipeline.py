@@ -13,8 +13,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.db import Lead, SessionLocal
 from app.enrich import enrich
 from app.extract import extract
-from app.models import Enrichment, Extracted, Intent, trace_event
+from app.models import Enrichment, Extracted, Intent, LeadStatus, trace_event
 from app.route import gibberish_reason, route
+from app.webhook import schedule_delivery
 
 log = logging.getLogger(__name__)
 
@@ -109,4 +110,6 @@ async def process_lead(
             await record_duplicate(session, existing, channel, external_id)
             return existing, True
     log.info("lead %s processed via %s: %s", lead.id, channel, status)
+    if status == LeadStatus.AUTO_QUALIFIED:
+        schedule_delivery(lead.id)  # after the commit, in the background: never blocks ingestion
     return lead, False

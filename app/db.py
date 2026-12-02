@@ -49,7 +49,8 @@ class Lead(Base):
     # new list (never mutate in place) so SQLAlchemy detects the change.
     trace: Mapped[list[dict[str, Any]]] = mapped_column(JSON, default=list)
 
-    webhook_status: Mapped[str] = mapped_column(String(20), default="NOT_CONFIGURED")
+    # NONE (nothing due) | NOT_CONFIGURED | PENDING | DELIVERED | FAILED
+    webhook_status: Mapped[str] = mapped_column(String(20), default="NONE")
     webhook_attempts: Mapped[list[dict[str, Any]]] = mapped_column(JSON, default=list)
 
     def to_out(self, duplicate: bool = False) -> LeadOut:
@@ -94,6 +95,15 @@ class BatchRow(Base):
     duplicate_of_row: Mapped[int | None] = mapped_column(Integer)
     lead_id: Mapped[str | None] = mapped_column(String(32))
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
+
+
+class AppSetting(Base):
+    """Small key/value store for runtime settings edited from the UI (e.g. the webhook URL)."""
+
+    __tablename__ = "app_settings"
+
+    key: Mapped[str] = mapped_column(String(64), primary_key=True)
+    value: Mapped[str | None] = mapped_column(Text)
 
 
 def normalize_db_url(url: str) -> str:
