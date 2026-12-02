@@ -258,3 +258,12 @@ async def test_no_fallback_configured_routes_to_review(http):
     script += [httpx.Response(429, headers={"retry-after": "900"})]
     res = await ex.extract(TEXT)
     assert not res.llm_ok and "429" in res.extracted.summary
+
+
+async def test_invalid_email_reason_is_honest(monkeypatch):
+    text = "need a scraper, mail ops@169.254.169.254"
+    fake_llm(monkeypatch, with_(email="ops@169.254.169.254", company_domain=None, contact_name=None,
+                                company_name=None, budget=None))
+    res = await ex.extract(text)
+    assert res.extracted.email is None
+    assert any("not a valid email address" in e["detail"] for e in res.events)

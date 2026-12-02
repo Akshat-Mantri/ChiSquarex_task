@@ -274,10 +274,12 @@ def ground(parsed: LLMExtraction, raw_text: str) -> tuple[Extracted, list[str]]:
     email = data["email"]
     if email:
         email = email.strip().strip("<>").lower()
-        if EMAIL_RE.fullmatch(email) and email in text:
-            data["email"] = email
-        else:
+        if not EMAIL_RE.fullmatch(email):
+            drop("email", "not a valid email address")
+        elif email not in text:
             drop("email", "not found verbatim in the text")
+        else:
+            data["email"] = email
     email_domain = data["email"].split("@", 1)[1] if data["email"] else None
 
     if data["company_domain"]:
