@@ -64,6 +64,30 @@
         </div>
       </div>
     </section>
+
+    <section class="card" id="dashboard">
+      <div class="dash-head">
+        <h2>Leads</h2>
+        <div class="dash-tools">
+          <input type="search" id="search" placeholder="Search text, email, company..." aria-label="Search leads">
+          <button type="button" class="btn secondary" id="refresh">Refresh</button>
+          <a class="btn secondary" id="export" href="/api/leads/export.csv">Export CSV</a>
+        </div>
+      </div>
+      <div class="filters" id="filters" role="tablist"></div>
+      <div class="table-wrap">
+        <table class="table clickable">
+          <thead><tr><th>Received</th><th>Status</th><th>Contact</th><th>Company</th><th>Intent</th>
+            <th>Urgency</th><th>Conf.</th><th>Channel</th><th>Webhook</th><th>Summary</th></tr></thead>
+          <tbody id="leads"></tbody>
+        </table>
+      </div>
+      <div class="pager">
+        <button type="button" class="btn secondary small" id="prev">Prev</button>
+        <span id="page-info" class="muted small"></span>
+        <button type="button" class="btn secondary small" id="next">Next</button>
+      </div>
+    </section>
   </main>
 
   <div id="toast" role="status" hidden></div>
