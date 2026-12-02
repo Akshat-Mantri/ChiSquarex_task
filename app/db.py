@@ -11,6 +11,7 @@ from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
 from app.config import get_settings
+from app.models import Enrichment, Extracted, LeadDetail, LeadOut
 
 
 def utcnow() -> datetime:
@@ -50,6 +51,20 @@ class Lead(Base):
 
     webhook_status: Mapped[str] = mapped_column(String(20), default="NOT_CONFIGURED")
     webhook_attempts: Mapped[list[dict[str, Any]]] = mapped_column(JSON, default=list)
+
+    def to_out(self, duplicate: bool = False) -> LeadOut:
+        """The response shape required by the assignment."""
+        return LeadOut(
+            lead_id=self.id, status=self.status, extracted=Extracted(**self.extracted),
+            enrichment=Enrichment(**self.enrichment), routing_reason=self.routing_reason, duplicate=duplicate,
+        )
+
+    def to_detail(self) -> LeadDetail:
+        return LeadDetail(
+            **self.to_out().model_dump(), source=self.source, channel=self.channel, external_id=self.external_id,
+            raw_text=self.raw_text, llm_ok=self.llm_ok, created_at=self.created_at, updated_at=self.updated_at,
+            trace=self.trace, webhook_status=self.webhook_status, webhook_attempts=self.webhook_attempts,
+        )
 
 
 class Batch(Base):

@@ -13,7 +13,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.db import Lead, SessionLocal
 from app.enrich import enrich
 from app.extract import extract
-from app.models import Enrichment, Extracted, Intent, LeadDetail, LeadOut, trace_event
+from app.models import Enrichment, Extracted, Intent, trace_event
 from app.route import gibberish_reason, route
 
 log = logging.getLogger(__name__)
@@ -110,18 +110,3 @@ async def process_lead(
             return existing, True
     log.info("lead %s processed via %s: %s", lead.id, channel, status)
     return lead, False
-
-
-def to_lead_out(lead: Lead, duplicate: bool = False) -> LeadOut:
-    return LeadOut(
-        lead_id=lead.id, status=lead.status, extracted=Extracted(**lead.extracted),
-        enrichment=Enrichment(**lead.enrichment), routing_reason=lead.routing_reason, duplicate=duplicate,
-    )
-
-
-def to_lead_detail(lead: Lead) -> LeadDetail:
-    return LeadDetail(
-        **to_lead_out(lead).model_dump(), source=lead.source, channel=lead.channel, external_id=lead.external_id,
-        raw_text=lead.raw_text, llm_ok=lead.llm_ok, created_at=lead.created_at, updated_at=lead.updated_at,
-        trace=lead.trace, webhook_status=lead.webhook_status, webhook_attempts=lead.webhook_attempts,
-    )
