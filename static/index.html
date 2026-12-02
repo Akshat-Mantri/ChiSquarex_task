@@ -13,6 +13,7 @@
       <h1>Lead Intake &amp; Triage</h1>
       <p class="muted">Paste a lead or POST to <code>/api/ingest</code>. The LLM extracts fields; the final status is decided by code.</p>
     </div>
+    <button type="button" class="btn secondary" id="open-settings">Webhook settings</button>
   </header>
 
   <main>
@@ -98,6 +99,28 @@
     </div>
     <div id="drawer-body"></div>
   </aside>
+
+  <dialog id="settings">
+    <form method="dialog" class="drawer-head">
+      <strong>Outbound webhook</strong>
+      <button class="btn secondary small" aria-label="Close">✕</button>
+    </form>
+    <p class="small">Qualified leads (<code>lead.auto_qualified</code>) and approved leads (<code>lead.approved</code>)
+      are POSTed as JSON to this URL. Works with webhook.site, Slack or Discord incoming webhooks.</p>
+    <p class="small">Current destination: <strong id="webhook-current">loading...</strong></p>
+    <form id="settings-form">
+      <label for="webhook-url">New URL</label>
+      <input type="url" id="webhook-url" placeholder="https://webhook.site/your-id" maxlength="2000">
+      <div class="actions">
+        <button type="submit" class="btn">Save</button>
+        <button type="button" class="btn secondary" id="webhook-test">Send test</button>
+        <button type="button" class="btn danger" id="webhook-clear">Remove</button>
+      </div>
+    </form>
+    <p id="settings-message" class="small"></p>
+    <p class="muted small">No login by design, so anyone with this page's link can change the destination.
+      The saved URL is never shown in full because Slack/Discord URLs contain a secret token.</p>
+  </dialog>
 
   <div id="toast" role="status" hidden></div>
 </body>
