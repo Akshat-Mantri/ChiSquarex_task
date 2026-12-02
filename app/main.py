@@ -57,7 +57,8 @@ async def validation_error_handler(_: Request, exc: RequestValidationError) -> J
     # FastAPI's default is 422; the assignment asks for 400 on bad input.
     first = exc.errors()[0] if exc.errors() else {}
     field = ".".join(str(p) for p in first.get("loc", ()) if p != "body") or None
-    return error_response(400, "validation_error", first.get("msg", "Invalid request."), field)
+    message = first.get("msg", "Invalid request.").removeprefix("Value error, ")  # Pydantic's prefix for custom checks
+    return error_response(400, "validation_error", message, field)
 
 
 @app.exception_handler(Exception)
