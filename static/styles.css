@@ -78,3 +78,20 @@ input:disabled, select:disabled, textarea:disabled { background: var(--gray-bg);
   background: #1d2430; color: #fff; padding: 10px 16px; border-radius: 8px; font-size: 0.9rem; z-index: 50;
 }
 #toast.error { background: var(--red); }
+
+.tabs { display: flex; gap: 4px; border-bottom: 1px solid var(--border); margin: -4px 0 14px; }
+.tab {
+  font: inherit; font-size: 0.9rem; background: none; border: none; padding: 8px 12px; cursor: pointer;
+  color: var(--muted); border-bottom: 2px solid transparent; margin-bottom: -1px;
+}
+.tab.active { color: var(--text); border-bottom-color: var(--accent); font-weight: 600; }
+
+.progress { height: 8px; background: var(--gray-bg); border-radius: 999px; overflow: hidden; margin-top: 14px; }
+#batch-bar { height: 100%; width: 0; background: var(--accent); transition: width 0.4s; }
+
+.table-wrap { overflow-x: auto; }
+.table { width: 100%; border-collapse: collapse; font-size: 0.86rem; }
+.table th { text-align: left; font-weight: 600; color: var(--muted); padding: 8px; border-bottom: 1px solid var(--border); white-space: nowrap; }
+.table td { padding: 8px; border-bottom: 1px solid var(--border); vertical-align: top; }
+.table td.clip { max-width: 360px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.error-text { color: var(--red); }

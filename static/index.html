@@ -17,6 +17,10 @@
 
   <main>
     <section class="card" id="intake">
+      <div class="tabs" role="tablist">
+        <button type="button" class="tab active" data-tab="paste" role="tab">Paste text</button>
+        <button type="button" class="tab" data-tab="csv" role="tab">Upload CSV</button>
+      </div>
       <div class="tab-panel" id="tab-paste">
         <div class="presets" id="presets"><span class="muted">Try a sample:</span></div>
         <form id="lead-form">
@@ -38,6 +42,26 @@
           </div>
         </form>
         <div id="lead-result" class="result" hidden></div>
+      </div>
+      <div class="tab-panel" id="tab-csv" hidden>
+        <p class="muted small">Columns: <code>source</code>, <code>raw_text</code>, optional <code>external_id</code>.
+          Up to 200 rows / 1 MB. Rows are processed 3 at a time within the LLM rate limit; bad rows fail on their own.
+          <a href="#" id="sample-csv">Download a sample CSV</a></p>
+        <form id="csv-form" class="form-row">
+          <input type="file" id="csv-file" accept=".csv,text/csv">
+          <button type="submit" class="btn" id="upload-csv">Upload</button>
+        </form>
+        <div id="batch" hidden>
+          <div class="progress"><div id="batch-bar"></div></div>
+          <p id="batch-summary" class="small"></p>
+          <p id="batch-notes" class="small muted"></p>
+          <div class="table-wrap">
+            <table class="table">
+              <thead><tr><th>Row</th><th>Row status</th><th>Lead</th><th>Details</th><th>Text</th></tr></thead>
+              <tbody id="batch-rows"></tbody>
+            </table>
+          </div>
+        </div>
       </div>
     </section>
   </main>
