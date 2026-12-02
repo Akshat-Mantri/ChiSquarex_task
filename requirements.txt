@@ -7,3 +7,4 @@ sqlalchemy[asyncio]==2.1.9
 asyncpg==0.32.0
 aiosqlite==0.22.1
 dnspython==2.9.2
+python-multipart==0.0.34

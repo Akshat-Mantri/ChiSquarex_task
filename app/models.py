@@ -30,6 +30,7 @@ class LeadStatus(StrEnum):
 
 
 SOURCES = ("email", "form", "dm", "transcript")
+MAX_TEXT_CHARS = 10_000
 
 # Fields that count towards missing_fields when null.
 OPTIONAL_FIELDS = ("contact_name", "email", "company_name", "company_domain", "budget")
