@@ -56,6 +56,9 @@ async def api_error_handler(_: Request, exc: ApiError) -> JSONResponse:
 async def validation_error_handler(_: Request, exc: RequestValidationError) -> JSONResponse:
     # FastAPI's default is 422; the assignment asks for 400 on bad input.
     first = exc.errors()[0] if exc.errors() else {}
+    if first.get("type") == "json_invalid":  # loc holds a character position, not a field name
+        position = first.get("loc", ("body", "?"))[-1]
+        return error_response(400, "invalid_json", f"Request body is not valid JSON (problem at character {position}).")
     field = ".".join(str(p) for p in first.get("loc", ()) if p != "body") or None
     message = first.get("msg", "Invalid request.").removeprefix("Value error, ")  # Pydantic's prefix for custom checks
     return error_response(400, "validation_error", message, field)

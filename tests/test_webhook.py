@@ -151,3 +151,10 @@ def test_approving_a_reviewed_lead_fires_lead_approved(client, receiver):
     assert lead["webhook_status"] == "DELIVERED"
     assert receiver["received"][-1][1]["event"] == "lead.approved"
     assert receiver["received"][-1][1]["status"] == "APPROVED"
+
+
+def test_unquoted_json_value_gives_clear_error(client):
+    resp = client.put("/api/settings", content='{"webhook_url": https://webhook.site/x}',
+                      headers={"content-type": "application/json"})
+    assert resp.status_code == 400
+    assert resp.json() == {"error": "invalid_json", "message": "Request body is not valid JSON (problem at character 16)."}
