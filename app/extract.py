@@ -186,7 +186,8 @@ def _parse_reply(resp: httpx.Response, model: str, attempts: int, waited: float)
 
 def parse_llm_output(content: str) -> LLMExtraction:
     """Validate raw model text. Raises ValueError (bad JSON) or ValidationError (bad schema)."""
-    text = content.strip()
+    # Some reasoning models (e.g. Qwen3) put their reasoning before the answer.
+    text = re.sub(r"^\s*<think>.*?</think>", "", content, flags=re.DOTALL).strip()
     fenced = re.fullmatch(r"```(?:json)?\s*(.*?)\s*```", text, flags=re.DOTALL)
     if fenced:
         text = fenced.group(1)
