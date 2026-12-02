@@ -107,3 +107,44 @@ def test_nul_bytes_and_lone_surrogates_are_stored_safely(client, calls):
 def test_unicode_and_emoji(client, calls):
     resp = post(client, {"raw_text": "नमस्ते 🙏 we need an AI agent for our clinic, unique text 4"})
     assert resp.status_code == 201
+
+
+# --- dedupe -------------------------------------------------------------------
+
+def test_same_text_twice_returns_original_without_llm_call(client, calls):
+    body = {"source": "email", "raw_text": "Dedupe me please: need a quote. neha@freightpulse.com"}
+    first, second = post(client, body), post(client, body)
+    assert (first.status_code, second.status_code) == (201, 200)
+    assert second.json()["lead_id"] == first.json()["lead_id"]
+    assert second.json()["duplicate"] is True and first.json()["duplicate"] is False
+    assert calls["extract"] == 1
+
+
+def test_case_and_whitespace_variants_are_duplicates(client, calls):
+    first = post(client, {"raw_text": "Need   a QUOTE for\n10 seats"})
+    second = post(client, {"raw_text": "  need a quote for 10 SEATS "})
+    assert second.status_code == 200 and second.json()["lead_id"] == first.json()["lead_id"]
+
+
+def test_same_external_id_is_duplicate(client, calls):
+    first = post(client, {"raw_text": "first version of a lead", "external_id": "crm-42"})
+    second = post(client, {"raw_text": "edited version of the lead", "external_id": "crm-42"})
+    assert second.status_code == 200 and second.json()["lead_id"] == first.json()["lead_id"]
+
+
+def test_concurrent_duplicate_race_handled(client, calls, monkeypatch):
+    body = {"raw_text": "race condition lead, unique text 5"}
+    original = post(client, body).json()
+
+    real_find = pipeline.find_duplicate
+    state = {"first": True}
+
+    async def miss_once(session, digest, external_id):
+        if state["first"]:  # simulate the pre-check running before the other insert committed
+            state["first"] = False
+            return None
+        return await real_find(session, digest, external_id)
+
+    monkeypatch.setattr(pipeline, "find_duplicate", miss_once)
+    resp = post(client, body)
+    assert resp.status_code == 200 and resp.json()["lead_id"] == original["lead_id"]

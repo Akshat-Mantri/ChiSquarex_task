@@ -5,6 +5,10 @@ import logging
 import unicodedata
 from typing import Any
 
+from sqlalchemy import or_, select
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.ext.asyncio import AsyncSession
+
 from app.db import Lead, SessionLocal
 from app.enrich import enrich
 from app.extract import extract
@@ -12,6 +16,8 @@ from app.models import Enrichment, Extracted, Intent, LeadOut, trace_event
 from app.route import gibberish_reason, route
 
 log = logging.getLogger(__name__)
+
+MAX_TRACE_EVENTS = 200  # stops repeated duplicate submissions from growing a trace forever
 
 
 def clean_text(text: str) -> str:
@@ -26,6 +32,20 @@ def content_hash(text: str) -> str:
     return hashlib.sha256(normalized.encode("utf-8")).hexdigest()
 
 
+async def find_duplicate(session: AsyncSession, digest: str, external_id: str | None) -> Lead | None:
+    match = Lead.content_hash == digest
+    if external_id:
+        match = or_(match, Lead.external_id == external_id)
+    return (await session.execute(select(Lead).where(match).limit(1))).scalar_one_or_none()
+
+
+async def record_duplicate(session: AsyncSession, lead: Lead, channel: str, external_id: str | None) -> None:
+    if len(lead.trace) < MAX_TRACE_EVENTS:
+        detail = f"same lead submitted again via {channel}" + (f" (external_id={external_id})" if external_id else "")
+        lead.trace = [*lead.trace, trace_event("duplicate", "warn", detail)]  # reassign so the JSON column is saved
+        await session.commit()
+
+
 async def process_lead(
     *, raw_text: str, source: str, channel: str, external_id: str | None = None, warnings: tuple[str, ...] = ()
 ) -> tuple[Lead, bool]:
@@ -37,6 +57,13 @@ async def process_lead(
         *(trace_event("received", "warn", w) for w in warnings),
     ]
     digest = content_hash(raw_text)
+
+    # Dedupe before spending an LLM call.
+    async with SessionLocal() as session:
+        existing = await find_duplicate(session, digest, external_id)
+        if existing:
+            await record_duplicate(session, existing, channel, external_id)
+            return existing, True
 
     gibberish = gibberish_reason(raw_text)
     if gibberish:
@@ -66,7 +93,16 @@ async def process_lead(
     )
     async with SessionLocal() as session:
         session.add(lead)
-        await session.commit()
+        try:
+            await session.commit()
+        except IntegrityError:
+            # Lost a race with an identical concurrent submission: return the winner.
+            await session.rollback()
+            existing = await find_duplicate(session, digest, None)
+            if existing is None:
+                raise
+            await record_duplicate(session, existing, channel, external_id)
+            return existing, True
     log.info("lead %s processed via %s: %s", lead.id, channel, status)
     return lead, False
 
