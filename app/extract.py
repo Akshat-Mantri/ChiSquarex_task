@@ -66,6 +66,7 @@ class LLMReply:
     total_tokens: int | None
     http_attempts: int
     waited_s: float
+    note: str = ""
 
 
 class LLMError(Exception):
@@ -99,8 +100,20 @@ def _retry_after(resp: httpx.Response) -> float | None:
 
 
 async def call_llm(messages: list[dict[str, str]]) -> LLMReply:
+    """Primary model; on rate limits / outages fall back to LLM_FALLBACK_MODEL (its own quota) if set."""
     s = get_settings()
-    return await call_model(messages, s.llm_model, reasoning_effort=s.llm_reasoning_effort)
+    try:
+        return await call_model(messages, s.llm_model, reasoning_effort=s.llm_reasoning_effort)
+    except LLMError as e:
+        if e.invalid_output or not s.llm_fallback_model:
+            raise
+        primary_error = str(e)
+    try:
+        reply = await call_model(messages, s.llm_fallback_model)
+    except LLMError as e:
+        raise LLMError(f"{primary_error}; fallback {e}", invalid_output=e.invalid_output, raw_output=e.raw_output) from None
+    reply.note = f"primary model failed: {primary_error}"
+    return reply
 
 
 async def call_model(messages: list[dict[str, str]], model: str, reasoning_effort: str = "") -> LLMReply:
@@ -217,6 +230,7 @@ async def extract(raw_text: str) -> ExtractionResult:
             events.append(trace_event("llm_extract", "ok", (
                 f"attempt {attempt}: valid JSON from {reply.model} ({reply.total_tokens or '?'} tokens, "
                 f"{reply.http_attempts} HTTP tries, {reply.waited_s:.1f}s rate-limit wait)"
+                + (f"; {reply.note}" if reply.note else "")
             ), _ms(started)))
             extracted, notes = ground(parsed, raw_text)
             events.extend(trace_event("grounding", "warn", note) for note in notes)

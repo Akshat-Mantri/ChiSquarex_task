@@ -21,6 +21,8 @@ class Settings(BaseSettings):
     llm_rpm: int = 25
     llm_tpm: int = 7000
     llm_timeout_s: float = 15.0
+    # Optional second model with its own provider quota, used when the primary is rate limited or down.
+    llm_fallback_model: str = ""
     # Only for reasoning models (e.g. gpt-oss): "low" keeps extraction fast and cheap.
     llm_reasoning_effort: str = ""
 
