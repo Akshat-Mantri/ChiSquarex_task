@@ -29,16 +29,16 @@ app = FastAPI(title="Lead Intake & Triage Pipeline", lifespan=lifespan)
 app.include_router(router)
 
 
-def error_response(status: int, code: str, message: str, field: str | None = None) -> JSONResponse:
-    body = {"error": code, "message": message}
+def error_response(status: int, code: str, message: str, field: str | None = None, **extra: object) -> JSONResponse:
+    body: dict[str, object] = {"error": code, "message": message}
     if field:
         body["field"] = field
-    return JSONResponse(body, status_code=status)
+    return JSONResponse({**body, **extra}, status_code=status)
 
 
 @app.exception_handler(ApiError)
 async def api_error_handler(_: Request, exc: ApiError) -> JSONResponse:
-    return error_response(exc.status, exc.code, exc.message, exc.field)
+    return error_response(exc.status, exc.code, exc.message, exc.field, **exc.extra)
 
 
 @app.exception_handler(RequestValidationError)

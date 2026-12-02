@@ -5,12 +5,14 @@ from typing import Any
 
 from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse
+from starlette.datastructures import UploadFile  # what request.form() returns (FastAPI's is a subclass)
 
-from app.models import SOURCES
+from app.batch import MAX_FILE_BYTES, CsvError, create_batch, parse_csv
+from app.models import MAX_TEXT_CHARS, SOURCES
 from app.pipeline import process_lead, to_lead_out
 
 MAX_BODY_BYTES = 64 * 1024
-MAX_TEXT_CHARS = 10_000
+MAX_UPLOAD_BYTES = MAX_FILE_BYTES + 64 * 1024  # file plus multipart overhead
 
 router = APIRouter(prefix="/api")
 
@@ -18,8 +20,8 @@ router = APIRouter(prefix="/api")
 class ApiError(Exception):
     """Rendered by main.py as {"error": code, "message": ..., "field": ...} with the given status."""
 
-    def __init__(self, status: int, code: str, message: str, field: str | None = None):
-        self.status, self.code, self.message, self.field = status, code, message, field
+    def __init__(self, status: int, code: str, message: str, field: str | None = None, **extra: object):
+        self.status, self.code, self.message, self.field, self.extra = status, code, message, field, extra
 
 
 async def read_json_body(request: Request) -> Any:
@@ -79,3 +81,32 @@ async def ingest(request: Request) -> JSONResponse:
         raw_text=raw_text, source=source, channel="webhook", external_id=external_id, warnings=warnings
     )
     return JSONResponse(to_lead_out(lead, duplicate).model_dump(mode="json"), status_code=200 if duplicate else 201)
+
+
+@router.post("/batches", status_code=202)
+async def upload_batch(request: Request) -> dict[str, Any]:
+    # Check the declared size before parsing: Starlette would otherwise spool any size to disk.
+    length = request.headers.get("content-length", "")
+    if not length.isdigit():
+        raise ApiError(411, "length_required", "Content-Length header is required for uploads.")
+    if int(length) > MAX_UPLOAD_BYTES:
+        raise ApiError(413, "payload_too_large", f"CSV files are limited to {MAX_FILE_BYTES // 1000} KB.")
+    try:
+        form = await request.form(max_files=1, max_fields=5)
+    except Exception:  # not multipart, malformed multipart, too many parts
+        raise ApiError(400, "invalid_upload", "Expected multipart/form-data with a CSV in the 'file' field.") from None
+    upload = form.get("file")
+    if not isinstance(upload, UploadFile):
+        raise ApiError(400, "invalid_upload", "Expected multipart/form-data with a CSV in the 'file' field.", "file")
+
+    data = await upload.read(MAX_FILE_BYTES + 1)
+    if len(data) > MAX_FILE_BYTES:
+        raise ApiError(413, "payload_too_large", f"CSV files are limited to {MAX_FILE_BYTES // 1000} KB.")
+    try:
+        rows, notes = parse_csv(data)
+    except CsvError as e:
+        raise ApiError(400, "invalid_csv", str(e), "file", **e.extra) from None
+
+    batch, pending = await create_batch((upload.filename or "upload.csv")[:255], rows, notes)
+    return {"batch_id": batch.id, "total_rows": batch.total_rows, "queued_rows": len(pending),
+            "notes": notes, "status_url": f"/api/batches/{batch.id}"}
