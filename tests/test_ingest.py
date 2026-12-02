@@ -1,0 +1,109 @@
+import json
+
+import pytest
+from fastapi.testclient import TestClient
+
+from app import pipeline
+from app.extract import ExtractionResult
+from app.main import app
+from app.models import Enrichment, Extracted
+
+REQUIRED_KEYS = {"lead_id", "status", "extracted", "enrichment", "routing_reason"}
+EXTRACTED_KEYS = {"contact_name", "email", "company_name", "company_domain", "intent", "urgency",
+                  "budget", "summary", "confidence_score", "missing_fields"}
+ENRICHMENT_KEYS = {"domain_valid", "is_free_email", "website_live", "website_status_code",
+                   "website_title", "enrichment_errors"}
+
+
+@pytest.fixture
+def client():
+    with TestClient(app) as c:
+        yield c
+
+
+@pytest.fixture
+def calls(monkeypatch):
+    """Mock the LLM and enrichment (the app itself always does real lookups)."""
+    seen = {"extract": 0, "enrich": 0}
+
+    async def fake_extract(text):
+        seen["extract"] += 1
+        email = "neha@freightpulse.com" if "neha@" in text else None
+        return ExtractionResult(Extracted(
+            email=email, company_domain="freightpulse.com" if email else None, intent="SALES",
+            urgency="HIGH", summary="wants a call", confidence_score=0.9,
+        ).with_missing_fields(), True, [])
+
+    async def fake_enrich(extracted):
+        seen["enrich"] += 1
+        return Enrichment(domain_valid=True, website_live=True, website_status_code=200), []
+
+    monkeypatch.setattr(pipeline, "extract", fake_extract)
+    monkeypatch.setattr(pipeline, "enrich", fake_enrich)
+    return seen
+
+
+def post(client, body):
+    data = body if isinstance(body, (str, bytes)) else json.dumps(body)
+    return client.post("/api/ingest", content=data, headers={"content-type": "application/json"})
+
+
+@pytest.mark.parametrize("body", [
+    "", "   ", "{bad json", "[]", '"just a string"', "42", "null",
+    {}, {"source": "email"}, {"raw_text": None}, {"raw_text": 123}, {"raw_text": ["a"]},
+    {"raw_text": {"x": 1}}, {"raw_text": True}, {"raw_text": ""}, {"raw_text": "   \n\t "},
+    {"raw_text": "x" * 10_001},
+    "[" * 60_000,  # deep nesting: RecursionError inside json.loads
+], ids=lambda b: (b if isinstance(b, str) else json.dumps(b))[:30])
+def test_bad_input_is_400_with_json_error(client, calls, body):
+    resp = post(client, body)
+    assert resp.status_code == 400
+    assert {"error", "message"} <= resp.json().keys()
+    assert calls["extract"] == 0
+
+
+def test_missing_raw_text_names_the_field(client, calls):
+    resp = post(client, {"source": "email"})
+    assert resp.json()["field"] == "raw_text"
+
+
+def test_oversized_body_is_413(client, calls):
+    resp = post(client, {"raw_text": "a" * 70_000})
+    assert resp.status_code == 413
+
+
+def test_valid_lead_returns_201_with_required_shape(client, calls):
+    resp = post(client, {"source": "email", "raw_text": "Hi, need a call this week. - Neha, neha@freightpulse.com"})
+    assert resp.status_code == 201
+    body = resp.json()
+    assert REQUIRED_KEYS <= body.keys()
+    assert set(body["extracted"]) == EXTRACTED_KEYS
+    assert set(body["enrichment"]) == ENRICHMENT_KEYS
+    assert body["status"] == "AUTO_QUALIFIED"
+    assert body["routing_reason"].startswith("Auto-qualified")
+
+
+def test_unknown_source_is_coerced_not_rejected(client, calls):
+    resp = post(client, {"source": 7, "raw_text": "partnership idea for your team, unique text 1"})
+    assert resp.status_code == 201
+
+
+def test_works_without_content_type_header(client, calls):
+    resp = client.post("/api/ingest", content=json.dumps({"raw_text": "plain curl lead, unique text 2"}))
+    assert resp.status_code == 201
+
+
+def test_gibberish_rejected_without_llm_call(client, calls):
+    resp = post(client, {"raw_text": "!!!! ???? 1234"})
+    assert resp.status_code == 201 and resp.json()["status"] == "REJECTED"
+    assert calls["extract"] == 0
+
+
+def test_nul_bytes_and_lone_surrogates_are_stored_safely(client, calls):
+    resp = post(client, '{"raw_text": "we need pricing\\u0000 for 5 seats \\ud800 unique text 3"}')
+    assert resp.status_code == 201
+
+
+def test_unicode_and_emoji(client, calls):
+    resp = post(client, {"raw_text": "नमस्ते 🙏 we need an AI agent for our clinic, unique text 4"})
+    assert resp.status_code == 201
