@@ -111,3 +111,36 @@ input:disabled, select:disabled, textarea:disabled { background: var(--gray-bg);
   .dash-tools input { width: 100%; }
 }
 .nowrap { white-space: nowrap; }
+
+#backdrop { position: fixed; inset: 0; background: rgba(16, 24, 40, 0.35); z-index: 20; }
+#drawer {
+  position: fixed; top: 0; right: 0; bottom: 0; width: min(720px, 100vw); background: var(--card);
+  z-index: 30; overflow-y: auto; box-shadow: -8px 0 24px rgba(16, 24, 40, 0.15); padding: 0 20px 40px;
+}
+.drawer-head {
+  position: sticky; top: 0; background: var(--card); display: flex; justify-content: space-between;
+  align-items: center; padding: 12px 0; border-bottom: 1px solid var(--border); z-index: 1;
+}
+.lead-title { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-top: 14px; }
+.callout { background: #f7f9ff; border: 1px solid #dfe6fb; border-radius: 8px; padding: 10px 12px; margin-top: 12px; }
+.kv { display: grid; grid-template-columns: 170px 1fr; gap: 4px 12px; font-size: 0.88rem; }
+.kv dt { color: var(--muted); }
+.kv dd { margin: 0; word-break: break-word; }
+.missing { color: var(--amber); font-style: italic; }
+pre.raw {
+  white-space: pre-wrap; word-break: break-word; background: #fafbfc; border: 1px solid var(--border);
+  border-radius: 8px; padding: 10px; font-size: 0.85rem; max-height: 280px; overflow: auto;
+}
+.timeline { list-style: none; padding: 0; margin: 0; border-left: 2px solid var(--border); }
+.timeline li { position: relative; padding: 0 0 12px 16px; font-size: 0.86rem; }
+.timeline li::before {
+  content: ""; position: absolute; left: -6px; top: 5px; width: 10px; height: 10px; border-radius: 50%;
+  background: var(--gray); border: 2px solid var(--card);
+}
+.timeline li.t-ok::before { background: var(--green); }
+.timeline li.t-warn::before { background: #d49a00; }
+.timeline li.t-error::before { background: var(--red); }
+.timeline .meta { color: var(--muted); font-size: 0.78rem; }
+.timeline .detail { word-break: break-word; }
+details summary { cursor: pointer; font-weight: 600; font-size: 0.9rem; margin-top: 16px; }
+@media (max-width: 600px) { .kv { grid-template-columns: 1fr; } .kv dt { margin-top: 6px; } }
