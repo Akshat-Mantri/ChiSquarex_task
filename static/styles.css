@@ -16,7 +16,10 @@
 
 * { box-sizing: border-box; }
 body { margin: 0; background: var(--bg); line-height: 1.45; }
-main { max-width: 1200px; margin: 0 auto; padding: 0 16px 48px; display: grid; gap: 16px; }
+main {
+  max-width: 1200px; margin: 0 auto; padding: 0 16px 48px; display: grid; gap: 16px;
+  grid-template-columns: minmax(0, 1fr);  /* lets wide tables scroll inside their card instead of widening the page */
+}
 h1 { font-size: 1.35rem; margin: 0; }
 h2 { font-size: 1.1rem; margin: 0; }
 h3 { font-size: 0.95rem; margin: 18px 0 8px; }
@@ -154,3 +157,7 @@ dialog#settings {
   width: min(520px, calc(100vw - 32px)); border: 1px solid var(--border); border-radius: 12px; padding: 0 20px 16px;
 }
 dialog#settings::backdrop { background: rgba(16, 24, 40, 0.35); }
+@media (max-width: 600px) {
+  .topbar { flex-direction: column; }
+  .presets { flex-wrap: wrap; }
+}
