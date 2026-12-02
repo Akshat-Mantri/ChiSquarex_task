@@ -10,7 +10,7 @@ from starlette.datastructures import UploadFile  # what request.form() returns (
 from app.batch import MAX_FILE_BYTES, CsvError, batch_status, create_batch, parse_csv, worker
 from app.models import MAX_TEXT_CHARS, SOURCES, source_warning
 from app.db import Lead, SessionLocal
-from app.pipeline import process_lead, to_lead_detail, to_lead_out
+from app.pipeline import process_lead
 
 MAX_BODY_BYTES = 64 * 1024
 MAX_UPLOAD_BYTES = MAX_FILE_BYTES + 64 * 1024  # file plus multipart overhead
@@ -81,7 +81,7 @@ async def ingest(request: Request) -> JSONResponse:
     lead, duplicate = await process_lead(
         raw_text=raw_text, source=source, channel="webhook", external_id=external_id, warnings=warnings
     )
-    return JSONResponse(to_lead_out(lead, duplicate).model_dump(mode="json"), status_code=200 if duplicate else 201)
+    return JSONResponse(lead.to_out(duplicate).model_dump(mode="json"), status_code=200 if duplicate else 201)
 
 
 @router.post("/batches", status_code=202)
@@ -132,4 +132,4 @@ async def load_lead(lead_id: str) -> Lead:
 
 @router.get("/leads/{lead_id}")
 async def get_lead(lead_id: str) -> dict[str, Any]:
-    return to_lead_detail(await load_lead(lead_id)).model_dump(mode="json")
+    return (await load_lead(lead_id)).to_detail().model_dump(mode="json")
