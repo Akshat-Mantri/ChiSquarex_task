@@ -47,13 +47,15 @@ async def record_duplicate(session: AsyncSession, lead: Lead, channel: str, exte
 
 
 async def process_lead(
-    *, raw_text: str, source: str, channel: str, external_id: str | None = None, warnings: tuple[str, ...] = ()
+    *, raw_text: str, source: str, channel: str, external_id: str | None = None,
+    warnings: tuple[str, ...] = (), origin: str | None = None,
 ) -> tuple[Lead, bool]:
     """Run the whole pipeline and persist the lead. Returns (lead, is_duplicate). Never raises on bad input."""
     raw_text = clean_text(raw_text)
     trace: list[dict[str, Any]] = [
         trace_event("received", "ok", f"via {channel}, source={source}, {len(raw_text)} chars"
-                                      + (f", external_id={external_id}" if external_id else "")),
+                                      + (f", external_id={external_id}" if external_id else "")
+                                      + (f", {origin}" if origin else "")),
         *(trace_event("received", "warn", w) for w in warnings),
     ]
     digest = content_hash(raw_text)

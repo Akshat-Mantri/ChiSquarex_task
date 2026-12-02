@@ -7,7 +7,7 @@ from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse
 from starlette.datastructures import UploadFile  # what request.form() returns (FastAPI's is a subclass)
 
-from app.batch import MAX_FILE_BYTES, CsvError, create_batch, parse_csv
+from app.batch import MAX_FILE_BYTES, CsvError, create_batch, parse_csv, worker
 from app.models import MAX_TEXT_CHARS, SOURCES
 from app.pipeline import process_lead, to_lead_out
 
@@ -108,5 +108,6 @@ async def upload_batch(request: Request) -> dict[str, Any]:
         raise ApiError(400, "invalid_csv", str(e), "file", **e.extra) from None
 
     batch, pending = await create_batch((upload.filename or "upload.csv")[:255], rows, notes)
+    worker.enqueue(pending)
     return {"batch_id": batch.id, "total_rows": batch.total_rows, "queued_rows": len(pending),
             "notes": notes, "status_url": f"/api/batches/{batch.id}"}
