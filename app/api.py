@@ -4,13 +4,15 @@ import json
 from typing import Any
 
 from fastapi import APIRouter, Request
+from pydantic import BaseModel, ConfigDict
 from fastapi.responses import JSONResponse
 from starlette.datastructures import UploadFile  # what request.form() returns (FastAPI's is a subclass)
 
 from app.batch import MAX_FILE_BYTES, CsvError, batch_status, create_batch, parse_csv, worker
-from app.models import MAX_TEXT_CHARS, SOURCES, source_warning
+from app.models import MAX_TEXT_CHARS, SOURCES, LeadStatus, source_warning
 from app.db import Lead, SessionLocal
 from app.pipeline import process_lead
+from app.webhook import deliver, get_webhook_url, mask_url, send_test, set_webhook_url, validate_webhook_url
 
 MAX_BODY_BYTES = 64 * 1024
 MAX_UPLOAD_BYTES = MAX_FILE_BYTES + 64 * 1024  # file plus multipart overhead
@@ -133,3 +135,52 @@ async def load_lead(lead_id: str) -> Lead:
 @router.get("/leads/{lead_id}")
 async def get_lead(lead_id: str) -> dict[str, Any]:
     return (await load_lead(lead_id)).to_detail().model_dump(mode="json")
+
+
+@router.post("/leads/{lead_id}/webhook/retry")
+async def retry_webhook(lead_id: str) -> dict[str, Any]:
+    lead = await load_lead(lead_id)
+    if lead.status not in (LeadStatus.AUTO_QUALIFIED, LeadStatus.APPROVED):
+        raise ApiError(409, "invalid_state", f"Only AUTO_QUALIFIED or APPROVED leads are sent; this one is {lead.status}.")
+    if not await get_webhook_url():
+        raise ApiError(400, "webhook_not_configured", "Set a webhook URL in Settings first.")
+    attempt = await deliver(lead_id, trigger="manual_retry")
+    lead = await load_lead(lead_id)
+    return {"webhook_status": lead.webhook_status, "attempt": attempt}
+
+
+# --- settings ---------------------------------------------------------------------
+
+class SettingsIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    webhook_url: str | None = None
+
+
+async def settings_out() -> dict[str, Any]:
+    url = await get_webhook_url()
+    return {"webhook_configured": url is not None, "webhook_url_masked": mask_url(url) if url else None}
+
+
+@router.get("/settings")
+async def get_settings_endpoint() -> dict[str, Any]:
+    return await settings_out()
+
+
+@router.put("/settings")
+async def put_settings(body: SettingsIn) -> dict[str, Any]:
+    url = (body.webhook_url or "").strip() or None
+    if url:
+        try:
+            url = await validate_webhook_url(url)
+        except ValueError as e:
+            raise ApiError(400, "invalid_webhook_url", str(e), "webhook_url") from None
+    await set_webhook_url(url)
+    return await settings_out()
+
+
+@router.post("/settings/webhook/test")
+async def test_webhook() -> dict[str, Any]:
+    url = await get_webhook_url()
+    if not url:
+        raise ApiError(400, "webhook_not_configured", "Set a webhook URL in Settings first.")
+    return await send_test(url)

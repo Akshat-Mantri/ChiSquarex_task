@@ -14,6 +14,7 @@ from app.api import ApiError, router
 from app.batch import requeue_unfinished, worker
 from app.config import get_settings
 from app.db import init_db
+from app.webhook import resume_pending_deliveries
 
 STATIC_DIR = Path(__file__).resolve().parent.parent / "static"
 
@@ -28,6 +29,9 @@ async def lifespan(_: FastAPI) -> AsyncIterator[None]:
     requeued = await requeue_unfinished()
     if requeued:
         log.info("re-queued %d unfinished CSV rows after restart", requeued)
+    resumed = await resume_pending_deliveries()
+    if resumed:
+        log.info("resuming %d webhook deliveries interrupted by restart", resumed)
     yield
     await worker.stop()
 
