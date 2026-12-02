@@ -153,6 +153,13 @@ def schedule_delivery(lead_id: str, trigger: str = "auto") -> None:
     task.add_done_callback(_background.discard)
 
 
+async def drain_deliveries(timeout: float = 5.0) -> None:
+    """On shutdown (e.g. a redeploy's SIGTERM) let in-flight sends finish instead of cutting them off.
+    Anything still unfinished stays PENDING and is resumed on the next start."""
+    if _background:
+        await asyncio.wait(set(_background), timeout=timeout)
+
+
 async def _deliver_safely(lead_id: str, trigger: str) -> None:
     try:
         await deliver(lead_id, trigger)
