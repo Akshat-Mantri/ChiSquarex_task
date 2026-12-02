@@ -86,6 +86,11 @@ async def test_extra_keys_ignored_and_case_normalised(monkeypatch):
     assert res.llm_ok and res.extracted.intent == Intent.SALES
 
 
+async def test_leading_think_block_stripped(monkeypatch):
+    fake_llm(monkeypatch, f"<think>\nThe user wants a call, so SALES. {{not json}}\n</think>\n{json.dumps(GOOD)}")
+    assert (await ex.extract(TEXT)).llm_ok
+
+
 async def test_code_fenced_json_accepted(monkeypatch):
     fake_llm(monkeypatch, f"```json\n{json.dumps(GOOD)}\n```")
     assert (await ex.extract(TEXT)).llm_ok
