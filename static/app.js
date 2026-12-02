@@ -387,9 +387,13 @@ function renderDrawer(lead) {
     h("details", null, h("summary", null, "Extracted JSON"),
       h("pre", { class: "raw" }, JSON.stringify(lead.extracted, null, 2))),
   );
+  renderLeadActions(lead);
 }
 
+const ENUMS = { intent: ["SALES", "PARTNERSHIP", "SUPPORT", "SPAM", "UNKNOWN"], urgency: ["HIGH", "MEDIUM", "LOW"] };
+
 function renderExtracted(lead) {
+  if (lead.status === "NEEDS_REVIEW") return renderEditForm(lead);
   const e = lead.extracted;
   return h("div", null,
     kv([
@@ -398,6 +402,101 @@ function renderExtracted(lead) {
       ["Missing fields", e.missing_fields.length ? e.missing_fields.join(", ") : "none"],
       ["LLM extraction", lead.llm_ok ? "ok" : "failed or skipped (see trace)"],
     ]));
+}
+
+function renderEditForm(lead) {
+  const e = lead.extracted;
+  const inputs = {};
+  const rows = Object.entries(FIELD_LABELS).map(([field, label]) => {
+    let input;
+    if (ENUMS[field]) {
+      input = h("select", { id: `edit-${field}` }, ENUMS[field].map((v) => h("option", { value: v, selected: e[field] === v }, v)));
+    } else if (field === "summary") {
+      input = h("textarea", { id: `edit-${field}`, rows: 2, maxlength: 500 });
+      input.value = e[field] || "";
+    } else {
+      input = h("input", { type: "text", id: `edit-${field}`, placeholder: "not found" });
+      input.value = e[field] || "";
+    }
+    inputs[field] = input;
+    return [h("label", { for: `edit-${field}` }, label), input];
+  });
+  const message = h("p", { class: "small" });
+  const save = h("button", { type: "submit", class: "btn secondary" }, "Save changes");
+  return h("form", { class: "edit-form", onsubmit: async (event) => {
+    event.preventDefault();
+    const changes = {};
+    for (const [field, input] of Object.entries(inputs)) {
+      const value = input.value.trim() || null;
+      if (value !== (e[field] ?? null)) changes[field] = value;
+    }
+    if (!Object.keys(changes).length) {
+      message.textContent = "Nothing changed.";
+      return;
+    }
+    save.disabled = true;
+    message.textContent = "Saving (email/domain changes re-run live enrichment)...";
+    try {
+      const { body } = await api(`/api/leads/${encodeURIComponent(lead.lead_id)}`, jsonRequest("PATCH", changes));
+      currentLead = body;
+      renderDrawer(body);
+      loadLeads();
+      toast("Changes saved. Status is unchanged until you approve or reject.");
+    } catch (err) {
+      message.textContent = err.message;
+      message.className = "small error-text";
+      save.disabled = false;
+    }
+  } },
+    h("div", { class: "edit-grid" }, rows.flat()),
+    h("p", { class: "muted small" }, `Confidence ${e.confidence_score.toFixed(2)} · missing: `,
+      e.missing_fields.length ? e.missing_fields.join(", ") : "none"),
+    h("div", { class: "form-actions" }, message, save));
+}
+
+async function leadAction(path, method, successMessage) {
+  const lead = currentLead;
+  try {
+    const { body } = await api(`/api/leads/${encodeURIComponent(lead.lead_id)}${path}`, { method });
+    toast(successMessage);
+    await openLead(lead.lead_id);
+    loadLeads();
+    return body;
+  } catch (err) {
+    toast(err.message, true);
+    return null;
+  }
+}
+
+function refreshLeadSoon(leadId) {
+  // The webhook is delivered in the background after approval: show its result when it lands.
+  for (const delay of [1500, 5000]) {
+    setTimeout(() => { if (currentLead?.lead_id === leadId) openLead(leadId); }, delay);
+  }
+}
+
+function renderLeadActions(lead) {
+  if (lead.status === "NEEDS_REVIEW") {
+    $("#review-actions").replaceChildren(h("div", { class: "actions" },
+      h("button", { type: "button", class: "btn", onclick: async (ev) => {
+        ev.target.disabled = true;
+        if (await leadAction("/approve", "POST", "Approved. Sending the webhook...")) refreshLeadSoon(lead.lead_id);
+      } }, "Approve"),
+      h("button", { type: "button", class: "btn danger", onclick: (ev) => {
+        ev.target.disabled = true;
+        leadAction("/reject", "POST", "Rejected.");
+      } }, "Reject"),
+      h("span", { class: "muted small" }, "Edit fields below first if needed.")));
+  }
+  if (lead.status === "AUTO_QUALIFIED" || lead.status === "APPROVED") {
+    const label = lead.webhook_status === "DELIVERED" ? "Resend webhook" : "Retry webhook";
+    $("#webhook-actions").replaceChildren(" ", h("button", { type: "button", class: "btn secondary small",
+      onclick: async (ev) => {
+        ev.target.disabled = true;
+        const body = await leadAction("/webhook/retry", "POST", "Webhook attempt finished.");
+        if (body && !body.attempt?.ok) toast(`Delivery failed: ${body.attempt?.error || "see attempts"}`, true);
+      } }, label));
+  }
 }
 
 function renderEnrichment(en) {
