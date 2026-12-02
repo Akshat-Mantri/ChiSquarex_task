@@ -16,7 +16,7 @@
 - The UI renders text nodes only, under a CSP.
 - Without login, anyone can change the webhook URL, so it's masked in responses.
 
-**A real bug.** About 1 test run in 10 failed with `database is locked` at startup. Webhooks were fire-and-forget tasks that shutdown killed mid-write. In production that meant every Render redeploy cut off in-flight deliveries; they were only re-sent at the next startup. The fix (`794d370`): on shutdown, stop the worker, give deliveries 5 s, and close the DB pool. Afterwards: 0 failures in 30 runs.
+**A real bug.** About 1 test run in 10 failed with `database is locked` at startup. Webhooks were fire-and-forget tasks that shutdown killed mid-write. In production that meant every Render redeploy cut off in-flight deliveries; they were only re-sent at the next startup. The fix (`f2799ac`): on shutdown, stop the worker, give deliveries 5 s, and close the DB pool. Afterwards: 0 failures in 30 runs.
 
 **With two more weeks:**
 1. Auth: dashboard login, HMAC-signed `/api/ingest`, signed outbound webhooks.
