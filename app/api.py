@@ -9,7 +9,8 @@ from starlette.datastructures import UploadFile  # what request.form() returns (
 
 from app.batch import MAX_FILE_BYTES, CsvError, batch_status, create_batch, parse_csv, worker
 from app.models import MAX_TEXT_CHARS, SOURCES, source_warning
-from app.pipeline import process_lead, to_lead_out
+from app.db import Lead, SessionLocal
+from app.pipeline import process_lead, to_lead_detail, to_lead_out
 
 MAX_BODY_BYTES = 64 * 1024
 MAX_UPLOAD_BYTES = MAX_FILE_BYTES + 64 * 1024  # file plus multipart overhead
@@ -119,3 +120,16 @@ async def get_batch(batch_id: str) -> dict[str, Any]:
     if status is None:
         raise ApiError(404, "not_found", "Batch not found.")
     return status
+
+
+async def load_lead(lead_id: str) -> Lead:
+    async with SessionLocal() as session:
+        lead = await session.get(Lead, lead_id)
+    if lead is None:
+        raise ApiError(404, "not_found", "Lead not found.")
+    return lead
+
+
+@router.get("/leads/{lead_id}")
+async def get_lead(lead_id: str) -> dict[str, Any]:
+    return to_lead_detail(await load_lead(lead_id)).model_dump(mode="json")

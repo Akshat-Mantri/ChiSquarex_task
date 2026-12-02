@@ -140,3 +140,18 @@ class LeadOut(BaseModel):
     enrichment: Enrichment
     routing_reason: str
     duplicate: bool = False
+
+
+class LeadDetail(LeadOut):
+    """Everything about one lead, including its audit trace (GET /api/leads/{id})."""
+
+    source: str
+    channel: str
+    external_id: str | None
+    raw_text: str
+    llm_ok: bool
+    created_at: datetime
+    updated_at: datetime
+    trace: list[dict[str, Any]]
+    webhook_status: str
+    webhook_attempts: list[dict[str, Any]]
