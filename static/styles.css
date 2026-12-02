@@ -149,3 +149,8 @@ details summary { cursor: pointer; font-weight: 600; font-size: 0.9rem; margin-t
 .edit-grid { display: grid; grid-template-columns: 150px 1fr; gap: 6px 12px; align-items: center; }
 .edit-grid label { margin: 0; font-weight: 500; color: var(--muted); }
 @media (max-width: 600px) { .edit-grid { grid-template-columns: 1fr; } }
+
+dialog#settings {
+  width: min(520px, calc(100vw - 32px)); border: 1px solid var(--border); border-radius: 12px; padding: 0 20px 16px;
+}
+dialog#settings::backdrop { background: rgba(16, 24, 40, 0.35); }

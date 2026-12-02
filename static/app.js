@@ -534,10 +534,71 @@ function setupDrawer() {
   document.addEventListener("keydown", (event) => { if (event.key === "Escape" && !$("#drawer").hidden) closeDrawer(); });
 }
 
+// ---------------------------------------------------------------------------
+// Webhook settings dialog
+// ---------------------------------------------------------------------------
+
+function settingsMessage(text, isError = false) {
+  const box = $("#settings-message");
+  box.textContent = text;
+  box.className = isError ? "small error-text" : "small";
+}
+
+function renderSettings(settings) {
+  $("#webhook-current").textContent = settings.webhook_configured ? settings.webhook_url_masked : "not configured";
+}
+
+async function saveWebhook(url) {
+  try {
+    const { body } = await api("/api/settings", jsonRequest("PUT", { webhook_url: url }));
+    renderSettings(body);
+    $("#webhook-url").value = "";
+    settingsMessage(url ? "Saved. New qualified/approved leads will be sent here." : "Webhook removed.");
+  } catch (err) {
+    settingsMessage(err.message, true);
+  }
+}
+
+function setupSettings() {
+  $("#open-settings").addEventListener("click", async () => {
+    settingsMessage("");
+    $("#settings").showModal();
+    try {
+      renderSettings((await api("/api/settings")).body);
+    } catch (err) {
+      settingsMessage(err.message, true);
+    }
+  });
+  $("#settings-form").addEventListener("submit", (event) => {
+    event.preventDefault();
+    const url = $("#webhook-url").value.trim();
+    if (!url) {
+      settingsMessage("Enter a URL, or use Remove to clear it.", true);
+      return;
+    }
+    saveWebhook(url);
+  });
+  $("#webhook-clear").addEventListener("click", () => saveWebhook(null));
+  $("#webhook-test").addEventListener("click", async (event) => {
+    event.target.disabled = true;
+    settingsMessage("Sending test...");
+    try {
+      const { body } = await api("/api/settings/webhook/test", { method: "POST" });
+      settingsMessage(body.ok ? `Delivered: HTTP ${body.status_code} in ${body.duration_ms} ms.`
+        : `Delivery failed: ${body.error}`, !body.ok);
+    } catch (err) {
+      settingsMessage(err.message, true);
+    } finally {
+      event.target.disabled = false;
+    }
+  });
+}
+
 document.addEventListener("DOMContentLoaded", () => {
   setupLeadForm();
   setupTabs();
   setupCsvUpload();
   setupDashboard();
   setupDrawer();
+  setupSettings();
 });
