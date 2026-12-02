@@ -5,3 +5,10 @@ import tempfile
 os.environ["DATABASE_URL"] = f"sqlite+aiosqlite:///{tempfile.mkdtemp()}/test.db"
 os.environ["LLM_API_KEY"] = "test-key"
 os.environ["LLM_MODEL"] = "test-model"
+
+import pytest  # noqa: E402
+
+
+@pytest.fixture
+def anyio_backend():
+    return "asyncio"
