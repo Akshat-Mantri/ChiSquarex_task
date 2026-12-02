@@ -96,3 +96,9 @@ def test_auto_qualified_leads_cannot_be_reviewed(client):
 def test_unknown_lead_is_404(client):
     assert client.post("/api/leads/nope/approve").status_code == 404
     assert client.patch("/api/leads/nope", json={"budget": "1"}).status_code == 404
+
+
+def test_validation_message_is_clean(client):
+    lead_id, _ = make_lead(client)
+    body = client.patch(f"/api/leads/{lead_id}", json={"email": "nope"}).json()
+    assert body == {"error": "validation_error", "message": "not a valid email address", "field": "email"}
