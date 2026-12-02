@@ -18,6 +18,9 @@ class Settings(BaseSettings):
     llm_api_key: SecretStr = SecretStr("")
     llm_model: str = ""
     llm_rpm: int = 20
+    llm_timeout_s: float = 15.0
+    # Only for reasoning models (e.g. gpt-oss): "low" keeps extraction fast and cheap.
+    llm_reasoning_effort: str = ""
 
     batch_concurrency: int = 3
 
