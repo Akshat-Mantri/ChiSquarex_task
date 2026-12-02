@@ -230,3 +230,26 @@ async def test_reasoning_effort_and_json_mode_sent(http):
     await ex.call_model([{"role": "user", "content": "x"}], "m", reasoning_effort="low")
     assert seen[0]["reasoning_effort"] == "low"
     assert seen[0]["response_format"] == {"type": "json_object"} and seen[0]["temperature"] == 0
+
+
+async def test_fallback_model_used_when_primary_rate_limited(http, monkeypatch):
+    import httpx
+
+    from app.config import get_settings
+    script, seen = http
+    monkeypatch.setattr(get_settings(), "llm_fallback_model", "backup-model")
+    script += [httpx.Response(429, headers={"retry-after": "900"}), ok_response(json.dumps(GOOD))]
+    res = await ex.extract(TEXT)
+    assert res.llm_ok
+    assert [b["model"] for b in seen] == ["test-model", "backup-model"]
+    assert "reasoning_effort" not in seen[1]
+    ok_event = [e for e in res.events if e["status"] == "ok"][0]
+    assert "backup-model" in ok_event["detail"] and "primary model failed" in ok_event["detail"]
+
+
+async def test_no_fallback_configured_routes_to_review(http):
+    import httpx
+    script, _ = http
+    script += [httpx.Response(429, headers={"retry-after": "900"})]
+    res = await ex.extract(TEXT)
+    assert not res.llm_ok and "429" in res.extracted.summary
